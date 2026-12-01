@@ -12,6 +12,9 @@ current with every Frigate release. The app adds the things a browser tab can't 
 - **Status bar colours** that follow Frigate's light or dark theme.
 - **Downloads** (snapshots, clips, exports) go to the phone's Downloads folder.
 - **Updates itself** from this repo's releases.
+- **"Forgot password?"** under Frigate's login form. Frigate has no password reset of its own; the
+  link opens a reset page served on port 8090 of the same host (blink-relay), which emails a
+  one-time link to the address on file for that user.
 
 ## Install
 
