@@ -11,6 +11,11 @@ class Prefs(context: Context) {
         get() = sp.getString(KEY_SERVER, null)
         set(value) = sp.edit().putString(KEY_SERVER, value).apply()
 
+    /** Whether the app has asked once for notification permission (Android 13+). */
+    var askedNotifications: Boolean
+        get() = sp.getBoolean(KEY_ASKED_NOTIFICATIONS, false)
+        set(value) = sp.edit().putBoolean(KEY_ASKED_NOTIFICATIONS, value).apply()
+
     fun pinFor(hostPort: String): String? = sp.getString(PIN_PREFIX + hostPort, null)
 
     fun setPin(hostPort: String, fingerprint: String) =
@@ -22,6 +27,7 @@ class Prefs(context: Context) {
         /** Pre-filled on the setup screen; set defaultServer in local.properties (not in git). */
         val DEFAULT_SERVER: String = BuildConfig.DEFAULT_SERVER
         private const val KEY_SERVER = "server_url"
+        private const val KEY_ASKED_NOTIFICATIONS = "asked_notifications"
         private const val PIN_PREFIX = "pin:"
 
         /** "host:port" with the scheme's default port filled in; the key for pins. */

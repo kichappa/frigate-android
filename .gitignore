@@ -7,3 +7,6 @@ captures/
 keystore.properties
 *.jks
 *.keystore
+
+# Firebase client config for your own Firebase project; kept out of the public repo.
+google-services.json

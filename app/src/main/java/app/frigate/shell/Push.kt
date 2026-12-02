@@ -1,0 +1,153 @@
+package app.frigate.shell
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
+import android.util.Log
+import android.webkit.CookieManager
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.google.android.gms.tasks.Tasks
+import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FirebaseMessaging
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
+import org.json.JSONObject
+import java.net.URL
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+/**
+ * Alert notifications pushed by the server.
+ *
+ * blink-relay (on the same host as Frigate) watches Frigate's alerts and sends each one
+ * through Firebase Cloud Messaging, e.g. "Person at Porch" (the text is written by the server).
+ * Android delivers it over its own always-open Google connection, so this app keeps no
+ * connection or timer of its own (no battery cost while idle).
+ *
+ * The phone signs up with the relay over HTTPS on port 8091, using Frigate's own
+ * certificate (the one pinned for Frigate) and the Frigate login cookie, so only signed-in
+ * Frigate users receive alerts. Builds without app/google-services.json skip all of this.
+ */
+object Push {
+    private const val TAG = "FrigatePush"
+    const val CHANNEL = "alerts"
+    private const val RELAY_PORT = 8091
+
+    fun available(context: Context): Boolean = FirebaseApp.getApps(context).isNotEmpty()
+
+    fun ensureChannel(context: Context) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        if (nm.getNotificationChannel(CHANNEL) != null) return
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, context.getString(R.string.push_channel), NotificationManager.IMPORTANCE_HIGH)
+                .apply { description = context.getString(R.string.push_channel_desc) },
+        )
+    }
+
+    /** Frigate's login cookie for [server], as the WebView stored it; null if signed out. */
+    private fun frigateToken(server: String): String? =
+        CookieManager.getInstance().getCookie(server)
+            ?.split(";")?.map { it.trim() }
+            ?.firstOrNull { it.startsWith("frigate_token=") }
+            ?.substringAfter("=")?.takeIf { it.isNotBlank() }
+
+    private fun relayUrl(server: Uri, path: String) = URL("https://${server.host}:$RELAY_PORT$path")
+
+    /** Signs this phone up for alerts (or, with [remove], off). Runs on a background thread. */
+    fun register(context: Context, fcmToken: String? = null, remove: Boolean = false) {
+        if (!available(context)) return
+        val prefs = Prefs(context.applicationContext)
+        val server = prefs.serverUrl ?: return
+        // Read the login now: on sign-out the cookies are cleared right after this call.
+        val jwt = frigateToken(server) ?: return // not signed in yet
+        thread(name = "push-register") {
+            try {
+                val token = fcmToken ?: Tasks.await(FirebaseMessaging.getInstance().token, 30, TimeUnit.SECONDS)
+                val uri = Uri.parse(server)
+                val conn = Tls.open(relayUrl(uri, "/push/register"), prefs.pinFor(Prefs.hostPort(uri)))
+                conn.connectTimeout = 10_000
+                conn.readTimeout = 15_000
+                conn.requestMethod = if (remove) "DELETE" else "POST"
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.setRequestProperty("Authorization", "Bearer $jwt")
+                val body = JSONObject().put("token", token).put("device", "${Build.MANUFACTURER} ${Build.MODEL}")
+                conn.outputStream.use { it.write(body.toString().toByteArray()) }
+                Log.i(TAG, "${if (remove) "unregister" else "register"}: HTTP ${conn.responseCode}")
+                conn.disconnect()
+            } catch (e: Exception) {
+                Log.w(TAG, "alert sign-up failed (off the home network?): ${e.message}")
+            }
+        }
+    }
+
+    /** Shows (or quietly updates) the notification for one alert. Called off the main thread. */
+    fun show(context: Context, data: Map<String, String>) {
+        ensureChannel(context)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        val reviewId = data["review_id"] ?: return
+        val prefs = Prefs(context)
+        val server = prefs.serverUrl
+        val open = Intent(context, MainActivity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            if (server != null && reviewId != "test") setData(Uri.parse("$server/review?id=${Uri.encode(reviewId)}"))
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val tap = PendingIntent.getActivity(
+            context, reviewId.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val builder = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(data["title"] ?: context.getString(R.string.push_channel))
+            .setContentText(data["body"])
+            .setWhen(data["time"]?.toLongOrNull() ?: System.currentTimeMillis())
+            .setShowWhen(true)
+            .setCategory(NotificationCompat.CATEGORY_EVENT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(tap)
+            .setOnlyAlertOnce(data["update"] == "1") // a name found later doesn't buzz again
+        thumbnail(prefs, server, data["thumb"])?.let { bmp ->
+            builder.setLargeIcon(bmp)
+                .setStyle(NotificationCompat.BigPictureStyle().bigPicture(bmp).bigLargeIcon(null as Bitmap?))
+        }
+        NotificationManagerCompat.from(context).notify(reviewId.hashCode(), builder.build())
+    }
+
+    /** The alert's thumbnail from Frigate, when the phone can reach it (home network). */
+    private fun thumbnail(prefs: Prefs, server: String?, path: String?): Bitmap? {
+        if (server == null || path.isNullOrBlank() || !path.startsWith("/")) return null
+        return try {
+            val uri = Uri.parse(server)
+            val conn = Tls.open(URL(Prefs.origin(uri) + path), prefs.pinFor(Prefs.hostPort(uri)))
+            conn.connectTimeout = 4_000
+            conn.readTimeout = 4_000
+            frigateToken(server)?.let { conn.setRequestProperty("Cookie", "frigate_token=$it") }
+            val bmp = if (conn.responseCode == 200) conn.inputStream.use { BitmapFactory.decodeStream(it) } else null
+            conn.disconnect()
+            bmp
+        } catch (e: Exception) {
+            Log.i(TAG, "no thumbnail: ${e.message}")
+            null
+        }
+    }
+}
+
+/** Receives the pushes. Android starts it only when a message arrives. */
+class AlertService : FirebaseMessagingService() {
+    override fun onNewToken(token: String) = Push.register(applicationContext, token)
+
+    override fun onMessageReceived(message: RemoteMessage) = Push.show(applicationContext, message.data)
+}

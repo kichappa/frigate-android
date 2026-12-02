@@ -15,6 +15,12 @@ current with every Frigate release. The app adds the things a browser tab can't 
 - **"Forgot password?"** under Frigate's login form. Frigate has no password reset of its own; the
   link opens a reset page served on port 8090 of the same host (blink-relay), which emails a
   one-time link to the address on file for that user.
+- **Alert notifications** (e.g. "Person at Porch") pushed by the
+  server: blink-relay on the same host sends each Frigate alert through Firebase Cloud
+  Messaging, so the app keeps no connection open and costs no battery while idle. After you
+  log in, the app signs up with the relay over HTTPS on port 8091 (Frigate's own certificate,
+  checked against the pinned one) with your Frigate login; only Frigate users get alerts.
+  Tapping a notification opens that alert. "Sign out" in Server settings stops them.
 
 ## Install
 
@@ -43,3 +49,9 @@ You need JDK 17 and the Android SDK (platform 35).
 Releases are signed with a key that stays out of git: `keystore.properties` in the project root
 points to it (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Every release must use
 the same key, or installed apps refuse the update.
+
+Push notifications need `app/google-services.json` from your own Firebase project (Android
+app `app.frigate.shell`); it is also kept out of git, and without it the app builds without
+push. Its values are identifiers, not secrets: the sending key lives only on the server. Lock
+the project's Android API key to this package and your signing certificate's SHA-1, and to
+the FCM Registration and Firebase Installations APIs.

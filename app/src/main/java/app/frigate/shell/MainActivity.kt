@@ -85,6 +85,11 @@ class MainActivity : ComponentActivity() {
     private var lastPathWasLogin = false
     private var pageDark: Boolean? = null
 
+    /** Alert pushes: signed up once per launch, after a signed-in page has loaded. */
+    private var pushSignedUp = false
+    private val askNotifications =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     private val backCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             when {
@@ -157,6 +162,7 @@ class MainActivity : ComponentActivity() {
 
         setUpWebView()
         onBackPressedDispatcher.addCallback(this, backCallback)
+        if (Push.available(this)) Push.ensureChannel(this)
         handleIntent(intent, fresh = true)
 
         updater = Updater(applicationContext)
@@ -243,9 +249,28 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?, fresh: Boolean) {
+        // A tapped alert notification carries that alert's page, e.g. <server>/review?id=...
+        val link = intent?.data?.takeIf { intent.action == Intent.ACTION_VIEW }
+        val isOurPage = link != null && prefs.serverUrl?.let { Prefs.origin(Uri.parse(it)) == Prefs.origin(link) } == true
         when {
             intent?.action == ACTION_SERVER_SETTINGS || prefs.serverUrl == null -> openSetup()
+            isOurPage && fresh -> loadServer(link.toString())
+            isOurPage -> web.loadUrl(link.toString())
             fresh -> loadServer()
+        }
+    }
+
+    /** After a signed-in Frigate page loads: sign up for alert pushes, asking once for permission. */
+    private fun signUpForAlerts() {
+        if (pushSignedUp || !Push.available(this)) return
+        pushSignedUp = true
+        Push.register(this)
+        if (android.os.Build.VERSION.SDK_INT >= 33 && !prefs.askedNotifications &&
+            ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            prefs.askedNotifications = true
+            askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
@@ -305,7 +330,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun loadServer() {
+    /** Loads the server, or [target] (a page on it, e.g. from an alert notification). */
+    private fun loadServer(target: String? = null) {
         val url = prefs.serverUrl ?: return openSetup()
         val uri = Uri.parse(url)
         server = uri
@@ -314,7 +340,7 @@ class MainActivity : ComponentActivity() {
         // re-checked; a still-pinned certificate is accepted again without a prompt.
         web.clearSslPreferences()
         errorView.isVisible = false
-        web.loadUrl(url)
+        web.loadUrl(target ?: url)
     }
 
     private fun openSetup() {
@@ -518,6 +544,10 @@ class MainActivity : ComponentActivity() {
 
         override fun onPageFinished(view: WebView, url: String) {
             if (!mainFrameFailed) errorView.isVisible = false
+            val page = Uri.parse(url)
+            if (!mainFrameFailed && isServerOrigin(page) && !page.path.orEmpty().trimEnd('/').endsWith("/login")) {
+                signUpForAlerts()
+            }
             // Fallback for WebViews without document-start scripts.
             if (bridgeScript == null && bridgeOrigin != null &&
                 Prefs.origin(Uri.parse(url)) == bridgeOrigin

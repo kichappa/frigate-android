@@ -74,6 +74,7 @@ class SetupActivity : ComponentActivity() {
         }
 
         findViewById<View>(R.id.sign_out).setOnClickListener {
+            Push.register(this, remove = true) // stop alert pushes to this phone (reads the login first)
             CookieManager.getInstance().removeAllCookies(null)
             CookieManager.getInstance().flush()
             WebStorage.getInstance().deleteAllData()

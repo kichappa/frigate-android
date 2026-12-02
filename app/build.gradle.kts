@@ -6,6 +6,13 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Alert push notifications (Firebase Cloud Messaging). app/google-services.json belongs to
+// one deployment's Firebase project and is kept out of git; without it the app builds and
+// works as before, just without push.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 // Version lives in gradle.properties (release.ps1 bumps it). versionCode is derived so
 // it always grows with the version name: 1.2.3 -> 10203.
 val appVersionName = providers.gradleProperty("appVersionName").get()
@@ -83,4 +90,8 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.webkit:webkit:1.12.1")
+    implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
+    implementation("com.google.firebase:firebase-messaging")
+    // firebase-messaging pulls in an old androidx.fragment; ActivityResult APIs need >= 1.3.
+    implementation("androidx.fragment:fragment-ktx:1.8.5")
 }
