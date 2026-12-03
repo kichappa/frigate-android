@@ -22,6 +22,8 @@
     <string name="game_check_later">Check again</string>
     <string name="game_offline">Can\'t reach the house cameras.\nIs the phone on the home Wi-Fi?</string>
     <string name="game_retry">Try again</string>
+    <string name="game_doubt_yes">Yes, I\'m sure</string>
+    <string name="game_doubt_no">Let me look again</string>
     <string name="game_login">Please open the Frigate app and log in first.</string>
     <string name="game_open_frigate">Open Frigate</string>
     <string name="game_not_saved">Couldn\'t save that one. It will be tried again.</string>

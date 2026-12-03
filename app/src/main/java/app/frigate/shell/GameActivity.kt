@@ -1,6 +1,7 @@
 package app.frigate.shell
 
 import android.annotation.SuppressLint
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
@@ -34,7 +35,9 @@ import kotlin.math.abs
  */
 class GameActivity : ComponentActivity() {
 
-    private class Card(val id: String, val image: Bitmap)
+    /** [doubt]: the answer the server's model is very sure of (or null); answering something
+     *  else asks "are you sure?" first. */
+    private class Card(val id: String, val image: Bitmap, val doubt: String? = null)
 
     /** One answer: [dx]/[dy] is the swipe direction (and where the photo flies). */
     private class Choice(val label: String, val text: String, val color: Int, val dx: Int, val dy: Int)
@@ -58,7 +61,10 @@ class GameActivity : ComponentActivity() {
     private var last: Card? = null
     private var loading = false
     private var flying = false
-    private val unsaved = mutableListOf<Pair<String, String>>() // (photo id, label) to retry
+    private val unsaved = mutableListOf<Triple<String, String, Boolean>>() // (photo id, label, doubted) to retry
+    private var doubts = listOf<String>() // "are you sure?" lines, from the server
+    private var doubtYes = ""
+    private var doubtNo = ""
     private var conn: Relay.Conn? = null
     private var demo = false
 
@@ -105,6 +111,10 @@ class GameActivity : ComponentActivity() {
 
     private fun applyConfig(cfg: JSONObject) {
         cfg.optString("title").takeIf { it.isNotBlank() }?.let { findViewById<TextView>(R.id.game_title).text = it }
+        val lines = cfg.optJSONArray("doubts")
+        doubts = (0 until (lines?.length() ?: 0)).map { lines!!.getString(it) }.filter { it.isNotBlank() }
+        doubtYes = cfg.optString("doubt_yes").ifBlank { getString(R.string.game_doubt_yes) }
+        doubtNo = cfg.optString("doubt_no").ifBlank { getString(R.string.game_doubt_no) }
         val list = cfg.optJSONArray("choices")
         choices.clear()
         for (i in 0 until (list?.length() ?: 0)) {
@@ -158,12 +168,14 @@ class GameActivity : ComponentActivity() {
                 retryUnsaved(c)
                 val json = JSONObject(String(Relay.call(c, "/game/cards?n=12")))
                 val list = json.getJSONArray("cards")
-                val cards = (0 until list.length()).map { list.getJSONObject(it).getString("id") }
-                    .filter { it !in seen }
-                    .mapNotNull { id ->
+                val cards = (0 until list.length()).map { list.getJSONObject(it) }
+                    .filter { it.getString("id") !in seen }
+                    .mapNotNull { o ->
+                        val id = o.getString("id")
+                        val doubt = if (o.isNull("doubt")) null else o.optString("doubt").ifBlank { null }
                         val bytes = runCatching { Relay.call(c, "/game/image/" + Uri.encode(id)) }.getOrNull()
                             ?: return@mapNotNull null
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { Card(id, it) }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { Card(id, it, doubt) }
                     }
                 cards to json.optInt("done", -1)
             }
@@ -179,21 +191,24 @@ class GameActivity : ComponentActivity() {
         }
     }
 
+    private fun labelBody(id: String, label: String, doubted: Boolean) =
+        JSONObject().put("id", id).put("label", label).put("doubted", doubted)
+
     private fun retryUnsaved(c: Relay.Conn) {
         val pending = synchronized(unsaved) { unsaved.toList().also { unsaved.clear() } }
-        for ((id, label) in pending) {
-            runCatching { Relay.call(c, "/game/label", JSONObject().put("id", id).put("label", label)) }
-                .onFailure { synchronized(unsaved) { unsaved += id to label } }
+        for ((id, label, doubted) in pending) {
+            runCatching { Relay.call(c, "/game/label", labelBody(id, label, doubted)) }
+                .onFailure { synchronized(unsaved) { unsaved += Triple(id, label, doubted) } }
         }
     }
 
-    private fun save(id: String, label: String) {
+    private fun save(id: String, label: String, doubted: Boolean) {
         val c = conn ?: return // demo mode: nothing is sent anywhere
         thread(name = "game-save") {
-            val reply = runCatching { JSONObject(String(Relay.call(c, "/game/label", JSONObject().put("id", id).put("label", label)))) }
+            val reply = runCatching { JSONObject(String(Relay.call(c, "/game/label", labelBody(id, label, doubted)))) }
             runOnUiThread {
                 reply.onSuccess { showDone(it.optInt("done", -1)) }.onFailure {
-                    synchronized(unsaved) { unsaved += id to label }
+                    synchronized(unsaved) { unsaved += Triple(id, label, doubted) }
                     if (!isFinishing) Toast.makeText(this, R.string.game_not_saved, Toast.LENGTH_SHORT).show()
                 }
             }
@@ -206,10 +221,11 @@ class GameActivity : ComponentActivity() {
         applyConfig(JSONObject("""{"choices":[
             {"label":"a","text":"Person 1","dir":"left","color":"#C2185B"},
             {"label":"b","text":"Person 2","dir":"right","color":"#1565C0"},
-            {"label":"c","text":"Thing","dir":"up","color":"#D84315"},
-            {"label":"d","text":"Someone else","dir":"down","color":"#455A64"}]}"""))
+            {"label":"c","text":"Object (no person)","dir":"up","color":"#D84315"},
+            {"label":"d","text":"Someone else","dir":"down","color":"#455A64"}],
+            "doubts":["Hmm… the camera brain thinks otherwise. Are you sure?"]}"""))
         java.io.File(filesDir, "demo").listFiles().orEmpty().sortedBy { it.name }.forEach { f ->
-            BitmapFactory.decodeFile(f.path)?.let { queue.addLast(Card(f.name, it)) }
+            BitmapFactory.decodeFile(f.path)?.let { queue.addLast(Card(f.name, it, doubt = "a")) }
         }
         showDone(7)
         showNext()
@@ -272,9 +288,46 @@ class GameActivity : ComponentActivity() {
         overlay.alpha = strength.coerceIn(0.35f, 1f)
     }
 
-    /** Answer for the current photo: it flies the way of the choice (or fades for "not sure"). */
+    /** Answer for the current photo. If it goes against what the model is very sure of, ask
+     *  "are you sure?" first (a playful line from the server, big buttons). */
     private fun choose(choice: Choice) {
         val card = current ?: return
+        if (flying) return
+        val doubt = card.doubt
+        if (choice !== notSureChoice && doubt != null && choice.label != doubt && doubts.isNotEmpty()) {
+            confirm(card, choice)
+            return
+        }
+        send(card, choice, doubted = false)
+    }
+
+    private fun confirm(card: Card, choice: Choice) {
+        flying = true // no other answer while the question is up
+        val text = TextView(this).apply {
+            text = doubts.random()
+            textSize = 24f
+            setTextColor(Color.WHITE)
+            val pad = (24 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad, pad, pad / 2)
+        }
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setView(text)
+            .setCancelable(false)
+            .setPositiveButton(doubtYes) { _, _ -> flying = false; send(card, choice, doubted = true) }
+            .setNegativeButton(doubtNo) { _, _ -> flying = false; settleBack() }
+            .show()
+        listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE).forEach { which ->
+            dialog.getButton(which)?.apply { textSize = 20f; isAllCaps = false }
+        }
+    }
+
+    /** "Let me look again": the photo returns to the middle, nothing is saved. */
+    private fun settleBack() {
+        overlay.isVisible = false
+        photo.animate().translationX(0f).translationY(0f).rotation(0f).alpha(1f).setDuration(160).start()
+    }
+
+    private fun send(card: Card, choice: Choice, doubted: Boolean) {
         if (flying) return
         flying = true
         showOverlay(choice, 1f)
@@ -287,7 +340,7 @@ class GameActivity : ComponentActivity() {
             .setDuration(if (choice === notSureChoice) 200 else 260)
             .withEndAction {
                 flying = false
-                if (!demo) save(card.id, choice.label)
+                if (!demo) save(card.id, choice.label, doubted)
                 last = card
                 showNext()
             }

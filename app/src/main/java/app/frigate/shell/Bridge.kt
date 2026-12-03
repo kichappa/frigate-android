@@ -84,20 +84,71 @@ object Bridge {
     menuQueued = false;
     var box = document.querySelector('[data-vaul-drawer], [role="menu"]');
     if (!box) return;
-    var sample = box.querySelector('[role="menuitem"]:not([data-frigate-shell])') ||
-      Array.prototype.find.call(box.querySelectorAll('button:not([data-frigate-shell])'),
-        function (b) { return (b.innerText || '').trim(); });
+    // A row of Frigate's own to copy: never one of ours (they are copies with our icons).
+    var ours = function (el) { return el.closest && el.closest('[data-frigate-shell]'); };
+    var sample = Array.prototype.find.call(box.querySelectorAll('[role="menuitem"]'), function (m) { return !ours(m); }) ||
+      Array.prototype.find.call(box.querySelectorAll('button'),
+        function (b) { return !ours(b) && (b.innerText || '').trim(); });
     if (!sample) return;
     var row = (sample.closest && sample.closest('a')) || sample;
+    // Line icons in the same family as Frigate's own menu icons (Lucide, ISC licence).
+    var ICONS = {
+      // scan-face
+      game: '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/>' +
+            '<path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/>' +
+            '<path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01"/><path d="M15 9h.01"/>',
+      // refresh-cw
+      update: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>' +
+              '<path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>'
+    };
+    var SVG = 'http://www.w3.org/2000/svg';
+    function icon(kind, like) {
+      // Same size, spacing and colour as the sample item's own icon (its classes/attributes),
+      // with our shape drawn in Lucide's 24x24 stroke style.
+      var svg = document.createElementNS(SVG, 'svg');
+      if (like) {
+        for (var i = 0; i < like.attributes.length; i++) {
+          var a = like.attributes[i];
+          if (!/^(d|viewbox|fill|stroke.*|data-.*)$/i.test(a.name)) svg.setAttribute(a.name, a.value);
+        }
+      } else {
+        svg.setAttribute('width', '1em');
+        svg.setAttribute('height', '1em');
+      }
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '2');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+      svg.innerHTML = ICONS[kind];
+      return svg;
+    }
     function entry(id, text, type) {
       if (box.querySelector('#' + id)) return;
-      var item = document.createElement(sample.tagName === 'BUTTON' ? 'button' : 'div');
+      // A copy of one of Frigate's own rows (same structure, classes and spacing), with our
+      // icon and text, so the entries look like the rest of the menu in every theme.
+      var item = row.cloneNode(true);
       item.id = id;
       item.setAttribute('data-frigate-shell', '1');
-      item.className = sample.className;
-      item.setAttribute('role', sample.getAttribute('role') || 'button');
-      item.tabIndex = 0;
-      item.textContent = text;
+      [item].concat([].slice.call(item.querySelectorAll('[href],[id],[data-state],[aria-checked]'))).forEach(function (el) {
+        if (el !== item) el.removeAttribute('id');
+        el.removeAttribute('href');
+        el.removeAttribute('data-state');
+        el.removeAttribute('aria-checked');
+      });
+      var old = item.querySelector('svg');
+      var svg = icon(type, old);
+      if (old) old.parentNode.replaceChild(svg, old);
+      var texts = [], walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) if (walker.currentNode.nodeValue.trim()) texts.push(walker.currentNode);
+      if (texts.length) {
+        texts[0].nodeValue = text;
+        for (var k = 1; k < texts.length; k++) texts[k].nodeValue = '';
+      } else {
+        item.appendChild(document.createTextNode(text));
+      }
+      if (!old) svg.style.marginRight = '0.5rem', item.insertBefore(svg, item.firstChild);
       item.style.cursor = 'pointer';
       item.addEventListener('click', function (ev) {
         ev.preventDefault();
@@ -107,8 +158,8 @@ object Bridge {
       row.parentNode.insertBefore(item, row);
     }
     var game = window.__frigateShellGame;
-    if (game) entry('frigate-shell-game', '\u2753  ' + (game.title || 'Who is this?'), 'game');
-    entry('frigate-shell-update', '\uD83D\uDD04  Check for app updates', 'update');
+    if (game) entry('frigate-shell-game', game.title || 'Who is this?', 'game');
+    entry('frigate-shell-update', 'Check for app updates', 'update');
   }
   function watchMenus() {
     new MutationObserver(function () {
