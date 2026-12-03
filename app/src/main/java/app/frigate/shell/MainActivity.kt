@@ -173,6 +173,20 @@ class MainActivity : ComponentActivity() {
 
     // ---- self-update -----------------------------------------------------------------
 
+    /** "Check for app updates" in Frigate's menu: the startup check, with an answer either way. */
+    private fun checkForUpdatesNow() {
+        if (BuildConfig.DEBUG) {
+            Toast.makeText(this, R.string.update_debug_build, Toast.LENGTH_LONG).show()
+            return
+        }
+        Toast.makeText(this, R.string.update_checking, Toast.LENGTH_SHORT).show()
+        updater.check(
+            ::offerUpdate,
+            onLatest = { Toast.makeText(this, getString(R.string.update_latest, BuildConfig.VERSION_NAME), Toast.LENGTH_LONG).show() },
+            onFailed = { Toast.makeText(this, R.string.update_check_failed, Toast.LENGTH_LONG).show() },
+        )
+    }
+
     private fun offerUpdate(release: Updater.Release) {
         if (isFinishing || isDestroyed) return
         val message = buildString {
@@ -260,8 +274,36 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Server-provided "Who is this?" game config; null until the server says it has one. */
+    private var gameConfig: String? = null
+    private var gameChecked = false
+
+    /** Ask the companion server (once per launch) whether it offers the labelling game. */
+    private fun checkForGame() {
+        if (gameChecked) return
+        val conn = Relay.connect(this) ?: return
+        gameChecked = true
+        kotlin.concurrent.thread(name = "game-check") {
+            val cfg = runCatching { String(Relay.call(conn, "/game/config", timeoutMs = 8_000)) }.getOrNull()
+                ?.takeIf { runCatching { JSONObject(it).has("choices") }.getOrDefault(false) }
+            runOnUiThread {
+                gameConfig = cfg
+                offerGameInMenu()
+            }
+        }
+    }
+
+    /** Tells the page script to add the game's entry to Frigate's menu (see Bridge). */
+    private fun offerGameInMenu() {
+        val cfg = gameConfig ?: return
+        val title = JSONObject(cfg).optString("title", getString(R.string.game_title))
+        web.evaluateJavascript("window.__frigateShellGame = {title: ${JSONObject.quote(title)}};", null)
+    }
+
     /** After a signed-in Frigate page loads: sign up for alert pushes, asking once for permission. */
     private fun signUpForAlerts() {
+        checkForGame()
+        offerGameInMenu() // a full page load forgets the flag
         if (pushSignedUp || !Push.available(this)) return
         pushSignedUp = true
         Push.register(this)
@@ -373,6 +415,10 @@ class MainActivity : ComponentActivity() {
             return
         }
         when (msg.optString("type")) {
+            "game" -> gameConfig?.let {
+                startActivity(Intent(this, GameActivity::class.java).putExtra(GameActivity.EXTRA_CONFIG, it))
+            }
+            "update" -> checkForUpdatesNow()
             "theme" -> onPageTheme(msg.optString("bg"), msg.optBoolean("dark"))
             "download" -> startDownload(
                 url = msg.optString("url"),

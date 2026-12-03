@@ -31,6 +31,14 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
+        <!-- "Who is this?" labelling game, opened from Frigate's menu when the server offers one. -->
+        <activity
+            android:name=".GameActivity"
+            android:exported="false"
+            android:label="@string/game_title"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.Game" />
+
         <activity
             android:name=".SetupActivity"
             android:exported="false"

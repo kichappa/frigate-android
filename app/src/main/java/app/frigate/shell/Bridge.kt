@@ -74,6 +74,50 @@ object Bridge {
     else watchLogin();
   }
 
+  // App entries at the top of Frigate's menu (the gear drawer on phones, the settings dropdown
+  // on wide screens), styled like Frigate's own items:
+  //  - "Who is this?" labelling game, only once the app has set window.__frigateShellGame
+  //    (it does when this server offers a game);
+  //  - "Check for app updates", always.
+  var menuQueued = false;
+  function addMenuEntries() {
+    menuQueued = false;
+    var box = document.querySelector('[data-vaul-drawer], [role="menu"]');
+    if (!box) return;
+    var sample = box.querySelector('[role="menuitem"]:not([data-frigate-shell])') ||
+      Array.prototype.find.call(box.querySelectorAll('button:not([data-frigate-shell])'),
+        function (b) { return (b.innerText || '').trim(); });
+    if (!sample) return;
+    var row = (sample.closest && sample.closest('a')) || sample;
+    function entry(id, text, type) {
+      if (box.querySelector('#' + id)) return;
+      var item = document.createElement(sample.tagName === 'BUTTON' ? 'button' : 'div');
+      item.id = id;
+      item.setAttribute('data-frigate-shell', '1');
+      item.className = sample.className;
+      item.setAttribute('role', sample.getAttribute('role') || 'button');
+      item.tabIndex = 0;
+      item.textContent = text;
+      item.style.cursor = 'pointer';
+      item.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        post({ type: type });
+      }, true);
+      row.parentNode.insertBefore(item, row);
+    }
+    var game = window.__frigateShellGame;
+    if (game) entry('frigate-shell-game', '\u2753  ' + (game.title || 'Who is this?'), 'game');
+    entry('frigate-shell-update', '\uD83D\uDD04  Check for app updates', 'update');
+  }
+  function watchMenus() {
+    new MutationObserver(function () {
+      if (!menuQueued) { menuQueued = true; requestAnimationFrame(addMenuEntries); }
+    }).observe(document.documentElement, { childList: true, subtree: true });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchMenus);
+  else watchMenus();
+
   // Bubble phase on window: Frigate's own handlers (e.g. a menu closing on select) run
   // first, then the browser's default download is swapped for the app's.
   window.addEventListener('click', function (ev) {

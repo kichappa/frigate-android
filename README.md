@@ -21,6 +21,10 @@ current with every Frigate release. The app adds the things a browser tab can't 
   log in, the app signs up with the relay over HTTPS on port 8091 (Frigate's own certificate,
   checked against the pinned one) with your Frigate login; only Frigate users get alerts.
   Tapping a notification opens that alert. "Sign out" in Server settings stops them.
+- **"Who is this?" labelling game** (optional): when the server offers one, an entry appears at
+  the top of Frigate's menu. It shows photos of people the cameras saw, one at a time, with big
+  buttons (or swipes) for the answers, to help train a Frigate classification model. The app
+  holds no names: the answers, their colours and directions all come from the server.
 
 ## Install
 

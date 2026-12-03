@@ -1,6 +1,7 @@
 package app.frigate.shell
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -9,6 +10,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.util.Log
@@ -41,21 +44,42 @@ import kotlin.concurrent.thread
 object Push {
     private const val TAG = "FrigatePush"
     const val CHANNEL = "alerts"
+    /** Pushes the server marks level=urgent (e.g. an unrecognised person inside at night):
+     *  their own channel with the alarm sound and a long vibration, so they stand out. */
+    const val CHANNEL_URGENT = "urgent"
+    private val URGENT_VIBRATION = longArrayOf(0, 600, 250, 600, 250, 900)
     private const val RELAY_PORT = 8091
 
     fun available(context: Context): Boolean = FirebaseApp.getApps(context).isNotEmpty()
 
     fun ensureChannel(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        if (nm.getNotificationChannel(CHANNEL) != null) return
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, context.getString(R.string.push_channel), NotificationManager.IMPORTANCE_HIGH)
-                .apply { description = context.getString(R.string.push_channel_desc) },
-        )
+        if (nm.getNotificationChannel(CHANNEL) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, context.getString(R.string.push_channel), NotificationManager.IMPORTANCE_HIGH)
+                    .apply { description = context.getString(R.string.push_channel_desc) },
+            )
+        }
+        if (nm.getNotificationChannel(CHANNEL_URGENT) == null) {
+            val alarm = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_URGENT, context.getString(R.string.push_channel_urgent), NotificationManager.IMPORTANCE_HIGH)
+                    .apply {
+                        description = context.getString(R.string.push_channel_urgent_desc)
+                        setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM), alarm)
+                        enableVibration(true)
+                        vibrationPattern = URGENT_VIBRATION
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    },
+            )
+        }
     }
 
     /** Frigate's login cookie for [server], as the WebView stored it; null if signed out. */
-    private fun frigateToken(server: String): String? =
+    internal fun frigateToken(server: String): String? =
         CookieManager.getInstance().getCookie(server)
             ?.split(";")?.map { it.trim() }
             ?.firstOrNull { it.startsWith("frigate_token=") }
@@ -108,14 +132,15 @@ object Push {
         val tap = PendingIntent.getActivity(
             context, reviewId.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val builder = NotificationCompat.Builder(context, CHANNEL)
+        val urgent = data["level"] == "urgent"
+        val builder = NotificationCompat.Builder(context, if (urgent) CHANNEL_URGENT else CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(data["title"] ?: context.getString(R.string.push_channel))
             .setContentText(data["body"])
             .setWhen(data["time"]?.toLongOrNull() ?: System.currentTimeMillis())
             .setShowWhen(true)
-            .setCategory(NotificationCompat.CATEGORY_EVENT)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(if (urgent) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_EVENT)
+            .setPriority(if (urgent) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(tap)
             .setOnlyAlertOnce(data["update"] == "1") // a name found later doesn't buzz again

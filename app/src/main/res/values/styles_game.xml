@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="GameNameButton">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_margin">6dp</item>
+        <item name="android:minHeight">76dp</item>
+        <item name="android:background">@drawable/bg_game_button</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">#FFFFFF</item>
+        <item name="android:textSize">23sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:maxLines">2</item>
+    </style>
+
+    <style name="GameOutlineButton">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_margin">6dp</item>
+        <item name="android:minHeight">62dp</item>
+        <item name="android:background">@drawable/bg_game_outline</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">@color/game_fg</item>
+        <item name="android:textSize">20sp</item>
+    </style>
+</resources>

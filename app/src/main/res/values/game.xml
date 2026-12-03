@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "Who is this?" labelling game: large text, high contrast, always light. The choices
+     (names, colours) come from the server, never from this app. -->
+<resources>
+    <color name="game_bg">#FAF7F2</color>
+    <color name="game_fg">#1F2328</color>
+    <color name="game_muted">#555D6B</color>
+    <color name="game_card_border">#E2DDD3</color>
+    <!-- Choice buttons get their colours from the server; these are placeholders. -->
+    <color name="game_neutral">#455A64</color>
+    <color name="game_accent">#1565C0</color>
+
+    <string name="game_title">Who is this?</string>
+    <string name="game_hint">Tap a name, or swipe the photo</string>
+    <string name="game_not_sure">Not sure</string>
+    <string name="game_undo">Undo</string>
+    <string name="game_close">Close</string>
+    <string name="game_photo">Photo of a person from the house cameras</string>
+    <string name="game_done_fmt">Thank you! %1$d photos done</string>
+    <string name="game_loading">Loading photos…</string>
+    <string name="game_all_done">That\'s all for now.\nThank you!</string>
+    <string name="game_check_later">Check again</string>
+    <string name="game_offline">Can\'t reach the house cameras.\nIs the phone on the home Wi-Fi?</string>
+    <string name="game_retry">Try again</string>
+    <string name="game_login">Please open the Frigate app and log in first.</string>
+    <string name="game_open_frigate">Open Frigate</string>
+    <string name="game_not_saved">Couldn\'t save that one. It will be tried again.</string>
+</resources>

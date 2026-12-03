@@ -36,10 +36,16 @@
     <string name="update_permission_title">Allow updates</string>
     <string name="update_permission_body">Android needs your OK once before Frigate can update itself.\n\nTap Open settings, turn on \"Allow from this source\", then go back.</string>
     <string name="update_permission_open">Open settings</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_latest">You have the latest version (%1$s).</string>
+    <string name="update_check_failed">Could not check for updates. Try again later.</string>
+    <string name="update_debug_build">This is a test build, so it does not update itself.</string>
     <string name="update_needs_permission">Updates need \"Allow from this source\" turned on for Frigate.</string>
 
     <string name="push_channel">Alerts</string>
-    <string name="push_channel_desc">People in the compound or at its wall, sent by the Frigate server</string>
+    <string name="push_channel_desc">Alerts sent by your Frigate server</string>
+    <string name="push_channel_urgent">Unknown person at night</string>
+    <string name="push_channel_urgent_desc">Urgent alerts from your Frigate server, such as someone it does not recognise inside at night. Uses the alarm sound.</string>
 
     <string name="download_started">Downloading %1$s…</string>
     <string name="download_done">Saved %1$s to Downloads</string>

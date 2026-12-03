@@ -28,10 +28,16 @@ class Updater(private val context: Context) {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
-    /** Calls [onNewer] on the main thread if the latest release is newer than this build. */
-    fun check(onNewer: (Release) -> Unit) {
+    /**
+     * Calls [onNewer] on the main thread if the latest release is newer than this build. For a
+     * check the user asked for, [onLatest] (already up to date) and [onFailed] report the rest.
+     */
+    fun check(onNewer: (Release) -> Unit, onLatest: (() -> Unit)? = null, onFailed: (() -> Unit)? = null) {
         val repo = BuildConfig.UPDATE_REPO
-        if (repo.isBlank()) return
+        if (repo.isBlank()) {
+            onFailed?.let { main.post(it) }
+            return
+        }
         io.execute {
             try {
                 val conn = URL("https://api.github.com/repos/$repo/releases/latest")
@@ -40,22 +46,31 @@ class Updater(private val context: Context) {
                 conn.readTimeout = 10_000
                 conn.setRequestProperty("Accept", "application/vnd.github+json")
                 conn.setRequestProperty("User-Agent", "FrigateAndroid/${BuildConfig.VERSION_NAME}")
-                if (conn.responseCode != 200) return@execute
+                if (conn.responseCode != 200) {
+                    onFailed?.let { main.post(it) }
+                    return@execute
+                }
                 val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
                 conn.disconnect()
 
                 val version = json.optString("tag_name").removePrefix("v")
-                val assets = json.optJSONArray("assets") ?: return@execute
-                val apk = (0 until assets.length()).map { assets.getJSONObject(it) }
-                    .firstOrNull { it.optString("name").endsWith(".apk") } ?: return@execute
+                val assets = json.optJSONArray("assets")
+                val apk = (0 until (assets?.length() ?: 0)).map { assets!!.getJSONObject(it) }
+                    .firstOrNull { it.optString("name").endsWith(".apk") }
+                if (apk == null) {
+                    onFailed?.let { main.post(it) }
+                    return@execute
+                }
                 val release = Release(
                     version = version,
                     apkUrl = apk.getString("browser_download_url"),
                     notes = json.optString("body").trim(),
                 )
                 if (isNewer(version, BuildConfig.VERSION_NAME)) main.post { onNewer(release) }
+                else onLatest?.let { main.post(it) }
             } catch (_: Exception) {
                 // Offline, rate-limited or no releases yet: try again next launch.
+                onFailed?.let { main.post(it) }
             }
         }
     }
