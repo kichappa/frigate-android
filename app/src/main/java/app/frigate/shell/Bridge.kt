@@ -83,7 +83,10 @@ object Bridge {
   var menuQueued = false;
   function addMenuEntries() {
     menuQueued = false;
-    var box = document.querySelector('[data-vaul-drawer], [role="menu"]');
+    // Only Frigate's own settings menu (the one with "System metrics", a link to /system), not
+    // the "..." menus on review items, Explore and elsewhere, which use the same components.
+    var box = Array.prototype.find.call(document.querySelectorAll('[data-vaul-drawer], [role="menu"]'),
+      function (b) { return b.querySelector('a[href*="/system"]'); });
     if (!box) return;
     // A row of Frigate's own to copy: never one of ours (they are copies with our icons).
     var ours = function (el) { return el.closest && el.closest('[data-frigate-shell]'); };
