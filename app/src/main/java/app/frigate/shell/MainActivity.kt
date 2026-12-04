@@ -304,6 +304,11 @@ class MainActivity : ComponentActivity() {
     private fun signUpForAlerts() {
         checkForGame()
         offerGameInMenu() // a full page load forgets the flag
+        if (Push.available(this)) {
+            web.evaluateJavascript(
+                "window.__frigateShellSounds = {title: ${JSONObject.quote(getString(R.string.menu_sounds))}};", null,
+            )
+        }
         if (pushSignedUp || !Push.available(this)) return
         pushSignedUp = true
         Push.register(this)
@@ -419,6 +424,7 @@ class MainActivity : ComponentActivity() {
                 startActivity(Intent(this, GameActivity::class.java).putExtra(GameActivity.EXTRA_CONFIG, it))
             }
             "update" -> checkForUpdatesNow()
+            "sounds" -> if (Push.available(this)) Push.openSoundSettings(this)
             "theme" -> onPageTheme(msg.optString("bg"), msg.optBoolean("dark"))
             "download" -> startDownload(
                 url = msg.optString("url"),

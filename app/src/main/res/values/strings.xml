@@ -42,8 +42,17 @@
     <string name="update_debug_build">This is a test build, so it does not update itself.</string>
     <string name="update_needs_permission">Updates need \"Allow from this source\" turned on for Frigate.</string>
 
-    <string name="push_channel">Alerts</string>
-    <string name="push_channel_desc">Alerts sent by your Frigate server</string>
+    <string name="push_channel">Person</string>
+    <string name="push_channel_desc">A person the server did not recognise (also older alerts without a type)</string>
+    <string name="push_channel_family">Recognised person</string>
+    <string name="push_channel_family_desc">Someone the server recognised by name</string>
+    <string name="push_channel_wall">Someone at the wall</string>
+    <string name="push_channel_wall_desc">A person seen only on top of the boundary wall</string>
+    <string name="push_channel_vehicle">Vehicle</string>
+    <string name="push_channel_vehicle_desc">A car, motorcycle or bicycle</string>
+    <string name="push_channel_other">Other alerts</string>
+    <string name="push_channel_other_desc">Any other alert, such as an animal</string>
+    <string name="menu_sounds">Notification sounds</string>
     <string name="push_channel_urgent">Unknown person at night</string>
     <string name="push_channel_urgent_desc">Urgent alerts from your Frigate server, such as someone it does not recognise inside at night. Uses the alarm sound.</string>
 

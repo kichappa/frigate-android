@@ -37,6 +37,9 @@ try {
     $apk = "app\build\outputs\apk\release\frigate-$Version.apk"
     Copy-Item "app\build\outputs\apk\release\app-release.apk" $apk -Force
 
+    # git writes ordinary progress and line-ending notices to stderr, which "Stop" turns into a
+    # failure in Windows PowerShell; the exit codes below are what decide.
+    $ErrorActionPreference = "Continue"
     git add -A
     git diff --cached --quiet
     if ($LASTEXITCODE -ne 0) {

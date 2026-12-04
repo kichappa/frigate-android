@@ -14,6 +14,7 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.util.Log
 import android.webkit.CookieManager
 import androidx.core.app.NotificationCompat
@@ -43,21 +44,59 @@ import kotlin.concurrent.thread
  */
 object Push {
     private const val TAG = "FrigatePush"
+    /** An unrecognised person (the first channel; its id is kept so earlier settings stay). */
     const val CHANNEL = "alerts"
     /** Pushes the server marks level=urgent (e.g. an unrecognised person inside at night):
      *  their own channel with the alarm sound and a long vibration, so they stand out. */
     const val CHANNEL_URGENT = "urgent"
+    const val CHANNEL_FAMILY = "family"
+    const val CHANNEL_WALL = "wall"
+    const val CHANNEL_VEHICLE = "vehicle"
+    const val CHANNEL_OTHER = "other"
     private val URGENT_VIBRATION = longArrayOf(0, 600, 250, 600, 250, 900)
     private const val RELAY_PORT = 8091
 
+    /** Ordinary channels, one per kind of alert the server sends ("kind"), so each can have its
+     *  own sound in Android's notification settings for this app. */
+    private val CHANNELS = listOf(
+        Triple(CHANNEL_FAMILY, R.string.push_channel_family, R.string.push_channel_family_desc),
+        Triple(CHANNEL, R.string.push_channel, R.string.push_channel_desc),
+        Triple(CHANNEL_WALL, R.string.push_channel_wall, R.string.push_channel_wall_desc),
+        Triple(CHANNEL_VEHICLE, R.string.push_channel_vehicle, R.string.push_channel_vehicle_desc),
+        Triple(CHANNEL_OTHER, R.string.push_channel_other, R.string.push_channel_other_desc),
+    )
+
     fun available(context: Context): Boolean = FirebaseApp.getApps(context).isNotEmpty()
+
+    /** The channel for one push: the server's "kind", or (older servers) its level. */
+    fun channelFor(data: Map<String, String>): String = when (data["kind"]) {
+        "alarm" -> CHANNEL_URGENT
+        "family" -> CHANNEL_FAMILY
+        "wall" -> CHANNEL_WALL
+        "vehicle" -> CHANNEL_VEHICLE
+        "other" -> CHANNEL_OTHER
+        "person" -> CHANNEL
+        else -> if (data["level"] == "urgent") CHANNEL_URGENT else CHANNEL
+    }
+
+    /** Android's notification settings for this app: every alert type, each with its own sound. */
+    fun openSoundSettings(context: Context) {
+        ensureChannel(context)
+        context.startActivity(
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
 
     fun ensureChannel(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        if (nm.getNotificationChannel(CHANNEL) == null) {
+        // Creating an existing channel only refreshes its name and description; the user's own
+        // sound, vibration and importance choices are kept.
+        for ((id, name, desc) in CHANNELS) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, context.getString(R.string.push_channel), NotificationManager.IMPORTANCE_HIGH)
-                    .apply { description = context.getString(R.string.push_channel_desc) },
+                NotificationChannel(id, context.getString(name), NotificationManager.IMPORTANCE_HIGH)
+                    .apply { description = context.getString(desc) },
             )
         }
         if (nm.getNotificationChannel(CHANNEL_URGENT) == null) {
@@ -132,8 +171,9 @@ object Push {
         val tap = PendingIntent.getActivity(
             context, reviewId.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val urgent = data["level"] == "urgent"
-        val builder = NotificationCompat.Builder(context, if (urgent) CHANNEL_URGENT else CHANNEL)
+        val channel = channelFor(data)
+        val urgent = channel == CHANNEL_URGENT
+        val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(data["title"] ?: context.getString(R.string.push_channel))
             .setContentText(data["body"])
