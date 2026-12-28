@@ -23,6 +23,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -589,6 +590,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+
+        // Recorded video may come from a nearer caching edge announced by the server (falls back on any miss).
+        // Runs on a WebView background thread, so the blocking network calls inside are fine.
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+            Edge.intercept(applicationContext, request, server)
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             mainFrameFailed = false
