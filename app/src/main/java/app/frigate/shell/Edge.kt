@@ -3,10 +3,13 @@ package app.frigate.shell
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
+import android.util.Log
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import org.json.JSONObject
+import java.io.BufferedInputStream
 import java.net.URL
+import kotlin.concurrent.thread
 
 /**
  * Optional caching edge for recorded video. The Frigate host's companion service (Relay, port 8091)
@@ -39,7 +42,7 @@ object Edge {
             Info(o.getString("edge").trimEnd('/'), o.optString("pin").ifBlank { null },
                 o.getString("token"), o.getLong("exp"), now()).also { info = it }
         } catch (e: Exception) {
-            none = now(); null
+            Log.w("FrigateEdge", "/edge failed: $e"); none = now(); null
         }
     }
 
@@ -48,11 +51,17 @@ object Edge {
         val t = now()
         if (t < preferUntil) return true
         if (t < avoidUntil) return false
-        val edgeMs = timeGet(URL("${i.base}/health"), i.pin)
         val prefs = Prefs(context.applicationContext)
-        val serverMs = timeGet(URL("${server.scheme}://${server.encodedAuthority}/api/version"),
-            prefs.pinFor(Prefs.hostPort(server)))
-        val better = edgeMs != null && (serverMs == null || edgeMs + 40 < serverMs)
+        var serverMs: Long? = null
+        val serverCheck = thread(name = "edge-time-server") {   // both timings at once: the server's takes ~1 s
+            serverMs = timeGet(URL("${server.scheme}://${server.encodedAuthority}/api/version"),
+                prefs.pinFor(Prefs.hostPort(server)))
+        }
+        val edgeMs = timeGet(URL("${i.base}/health"), i.pin)
+        serverCheck.join(4_500)
+        val serverTook = serverMs
+        val better = edgeMs != null && (serverTook == null || edgeMs + 40 < serverTook)
+        Log.i("FrigateEdge", "edge ${edgeMs}ms vs server ${serverTook}ms -> ${if (better) "edge" else "server"}")
         if (better) preferUntil = t + 5 * 60_000 else avoidUntil = t + 5 * 60_000
         return better
     }
@@ -61,8 +70,26 @@ object Edge {
         val start = now()
         val c = Tls.open(url, pin)
         c.connectTimeout = 2_000; c.readTimeout = 2_000
-        try { c.responseCode; now() - start } finally { c.disconnect() }
-    } catch (e: Exception) { null }
+        // Read and close (not disconnect) so the kept-alive connection goes back to the pool.
+        try { c.responseCode; (if (c.responseCode < 400) c.inputStream else c.errorStream)?.use { it.readBytes() }; now() - start }
+        catch (e: Exception) { c.disconnect(); throw e }
+    } catch (e: Exception) { Log.w("FrigateEdge", "timeGet $url: $e"); null }
+
+    @Volatile private var warming = false
+
+    /**
+     * Fetch the edge link and measure it in the background as soon as a signed-in page loads, so the
+     * first recorded-video request doesn't wait ~3 s for that.
+     */
+    fun warm(context: Context, server: Uri?) {
+        if (server == null || warming) return
+        warming = true
+        thread(name = "edge-warm") {
+            try { current(context)?.let { worthIt(context, it, server) } } catch (e: Exception) {
+                Log.w("FrigateEdge", "warm: $e")
+            } finally { warming = false }
+        }
+    }
 
     /** WebView hook: a response from the edge, or null to let the WebView load from the Frigate server. */
     fun intercept(context: Context, request: WebResourceRequest, server: Uri?): WebResourceResponse? {
@@ -77,11 +104,18 @@ object Edge {
         return try {
             val c = Tls.open(URL("${i.base}${url.encodedPath}?$withToken"), i.pin)
             c.connectTimeout = 3_000; c.readTimeout = 20_000
-            if (c.responseCode != 200) { c.disconnect(); return null }
+            if (c.responseCode != 200) {
+                Log.i("FrigateEdge", "miss ${c.responseCode} ${url.encodedPath}")
+                runCatching { c.errorStream?.use { it.readBytes() } }
+                return null
+            }
+            if (BuildConfig.DEBUG) Log.d("FrigateEdge", "hit ${url.encodedPath}")
             val type = (c.contentType ?: "application/octet-stream").substringBefore(";").trim()
             WebResourceResponse(type, null, 200, "OK",
-                mapOf("Cache-Control" to "no-store", "Access-Control-Allow-Origin" to "*"), c.inputStream)
+                mapOf("Cache-Control" to "no-store", "Access-Control-Allow-Origin" to "*"),
+                BufferedInputStream(c.inputStream, 256 * 1024))
         } catch (e: Exception) {
+            Log.w("FrigateEdge", "edge error ${url.encodedPath}: $e")
             avoidUntil = now() + 60_000   // edge trouble: use the Frigate server for a minute
             null
         }

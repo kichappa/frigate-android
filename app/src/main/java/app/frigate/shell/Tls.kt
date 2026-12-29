@@ -5,9 +5,11 @@ import java.net.URL
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.cert.X509Certificate
+import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 
@@ -28,21 +30,30 @@ object Tls {
     fun open(url: URL, pin: String?): HttpURLConnection {
         val conn = url.openConnection() as HttpURLConnection
         if (conn is HttpsURLConnection && pin != null) {
-            conn.sslSocketFactory = pinnedContext(pin).socketFactory
-            val default = HttpsURLConnection.getDefaultHostnameVerifier()
-            conn.hostnameVerifier = HostnameVerifier { host, session ->
-                val leaf = runCatching { session.peerCertificates.firstOrNull() }.getOrNull()
-                (leaf is X509Certificate && fingerprint(leaf) == pin) || default.verify(host, session)
-            }
+            // Same factory + verifier objects per pin, so Android's connection pool can reuse
+            // kept-alive connections instead of a fresh TLS handshake for every request.
+            val (factory, verifier) = pinned.getOrPut(pin) { pinnedContext(pin).socketFactory to verifierFor(pin) }
+            conn.sslSocketFactory = factory
+            conn.hostnameVerifier = verifier
         }
         return conn
+    }
+
+    private val pinned = ConcurrentHashMap<String, Pair<SSLSocketFactory, HostnameVerifier>>()
+
+    private fun verifierFor(pin: String): HostnameVerifier {
+        val default = HttpsURLConnection.getDefaultHostnameVerifier()
+        return HostnameVerifier { host, session ->
+            val leaf = runCatching { session.peerCertificates.firstOrNull() }.getOrNull()
+            (leaf is X509Certificate && fingerprint(leaf) == pin) || default.verify(host, session)
+        }
     }
 
     private fun pinnedContext(pin: String): SSLContext {
         val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
         tmf.init(null as KeyStore?)
         val system = tmf.trustManagers.filterIsInstance<X509TrustManager>().first()
-        val pinned = object : X509TrustManager {
+        val trust = object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) =
                 system.checkClientTrusted(chain, authType)
 
@@ -53,6 +64,6 @@ object Tls {
 
             override fun getAcceptedIssuers(): Array<X509Certificate> = system.acceptedIssuers
         }
-        return SSLContext.getInstance("TLS").apply { init(null, arrayOf(pinned), null) }
+        return SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
     }
 }

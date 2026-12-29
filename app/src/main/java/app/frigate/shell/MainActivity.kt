@@ -605,6 +605,7 @@ class MainActivity : ComponentActivity() {
             val page = Uri.parse(url)
             if (!mainFrameFailed && isServerOrigin(page) && !page.path.orEmpty().trimEnd('/').endsWith("/login")) {
                 signUpForAlerts()
+                Edge.warm(applicationContext, server)
             }
             // Fallback for WebViews without document-start scripts.
             if (bridgeScript == null && bridgeOrigin != null &&
