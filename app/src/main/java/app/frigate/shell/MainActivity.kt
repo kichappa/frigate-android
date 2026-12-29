@@ -294,6 +294,44 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Floodlight button (see Bridge): reads the light state for [camera], or switches it when [on]
+     * is given, through the companion service, then tells the page. "none" hides the button
+     * (no light for that camera, an older server without /lights, or not signed in).
+     */
+    private fun lightCall(camera: String, on: Boolean?) {
+        if (!Regex("^[a-z0-9_]+$").matches(camera)) return
+        val conn = Relay.connect(this)
+        fun tell(state: String) = runOnUiThread {
+            web.evaluateJavascript(
+                "window.__frigateShellLight && window.__frigateShellLight(${JSONObject.quote(camera)}, " +
+                    "${JSONObject.quote(state)}, ${on != null});", null,
+            )
+        }
+        if (conn == null) return tell("none")
+        kotlin.concurrent.thread(name = "light") {
+            try {
+                if (on != null) {
+                    val r = JSONObject(String(Relay.call(conn, "/lights/$camera/${if (on) "on" else "off"}",
+                        JSONObject(), timeoutMs = 90_000)))
+                    if (!r.optBoolean("accepted")) {
+                        runOnUiThread { Toast.makeText(this, R.string.light_failed, Toast.LENGTH_SHORT).show() }
+                    }
+                }
+                val s = JSONObject(String(Relay.call(conn, "/lights?camera=$camera", timeoutMs = 15_000)))
+                tell(s.optString("light", "unknown"))
+            } catch (e: java.io.IOException) {
+                val missing = e.message?.let { it.contains("404") || it.contains("403") } == true
+                if (on != null && !missing) {
+                    runOnUiThread { Toast.makeText(this, R.string.light_failed, Toast.LENGTH_SHORT).show() }
+                }
+                tell(if (missing || e is Relay.NotSignedIn) "none" else "unknown")
+            } catch (e: Exception) {
+                tell("unknown")
+            }
+        }
+    }
+
     /** Tells the page script to add the game's entry to Frigate's menu (see Bridge). */
     private fun offerGameInMenu() {
         val cfg = gameConfig ?: return
@@ -425,6 +463,8 @@ class MainActivity : ComponentActivity() {
                 startActivity(Intent(this, GameActivity::class.java).putExtra(GameActivity.EXTRA_CONFIG, it))
             }
             "update" -> checkForUpdatesNow()
+            "light-state" -> lightCall(msg.optString("camera"), null)
+            "light-set" -> lightCall(msg.optString("camera"), msg.optBoolean("on"))
             "sounds" -> if (Push.available(this)) Push.openSoundSettings(this)
             "theme" -> onPageTheme(msg.optString("bg"), msg.optBoolean("dark"))
             "download" -> startDownload(

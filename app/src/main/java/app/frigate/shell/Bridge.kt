@@ -179,6 +179,121 @@ object Bridge {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchMenus);
   else watchMenus();
 
+  // Floodlight button on a single camera's live view (Frigate's URL is /#<camera>). Shows only
+  // the action that makes sense: "Light on" while the lamp is off, "Light off" while it is on
+  // (both if the state is unknown). The app asks the companion service; nothing shows when the
+  // server has no lights for that camera.
+  var lightCam = null, lightState = null, lightBusy = false, lightTimer = null;
+  function liveCamera() {
+    var p = location.pathname.replace(/\/+$/, '');
+    var h = decodeURIComponent((location.hash || '').slice(1));
+    return (p === '' && /^[a-z0-9_]+$/.test(h)) ? h : null;
+  }
+  // Frigate's PTZ bar (zoom in/out + presets) exists for these cameras only because the
+  // companion service poses as an ONVIF camera whose "zoom" and presets switch the light. When
+  // that bar is there, its buttons are hidden and ours goes in its place, in Frigate's own style.
+  function ptzBar() {
+    var p = document.querySelector('button[aria-label="PTZ camera presets"]');
+    return p ? p.parentElement : null;
+  }
+  function lightBar() {
+    var bar = document.getElementById('frigate-shell-lights');
+    var ptz = ptzBar();
+    if (bar && ptz && bar.parentElement !== ptz) { bar.remove(); bar = null; }
+    if (bar) return bar;
+    bar = document.createElement('div');
+    bar.id = 'frigate-shell-lights';
+    bar.setAttribute('data-frigate-shell', '1');
+    if (ptz) {
+      bar.style.cssText = 'display:none;gap:4px;';
+      ptz.appendChild(bar);
+    } else {
+      bar.style.cssText = 'position:fixed;z-index:60;right:16px;bottom:calc(env(safe-area-inset-bottom,0px) + 96px);' +
+        'display:none;gap:8px;flex-direction:column;align-items:flex-end;';
+      document.body.appendChild(bar);
+    }
+    return bar;
+  }
+  function hidePtzButtons(hide) {
+    var ptz = ptzBar();
+    if (!ptz) return;
+    Array.prototype.forEach.call(ptz.children, function (el) {
+      if (el.id !== 'frigate-shell-lights') el.style.display = hide ? 'none' : '';
+    });
+  }
+  var BULB = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+    'stroke-linecap="round" stroke-linejoin="round" style="margin-right:8px"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 ' +
+    '1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>';
+  function lightButton(on, label, inBar) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.innerHTML = BULB + '<span>' + label + '</span>';
+    var like = document.querySelector('button[aria-label="PTZ camera presets"]');
+    if (inBar && like) {
+      b.className = like.className;   // Frigate's own button look, in every theme
+      if (on) b.querySelector('svg').style.color = '#facc15';
+    } else {
+      var dark = document.documentElement.classList.contains('dark');
+      b.style.cssText = 'display:flex;align-items:center;padding:10px 16px;border-radius:9999px;border:0;' +
+        'font:500 14px/1 system-ui,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.35);' +
+        (on ? 'background:#facc15;color:#1c1917;' : (dark ? 'background:#262626;color:#fafafa;' : 'background:#fff;color:#171717;'));
+    }
+    b.setAttribute('aria-label', label);
+    b.disabled = lightBusy;
+    b.addEventListener('click', function (ev) {
+      ev.preventDefault(); ev.stopPropagation();
+      if (lightBusy || !lightCam) return;
+      lightBusy = true; renderLights();
+      post({ type: 'light-set', camera: lightCam, on: on });
+    }, true);
+    return b;
+  }
+  var lightDrawn = '';
+  function renderLights(force) {
+    if (!document.body) return;
+    var show = !!lightCam && lightState !== null && lightState !== 'none';
+    var ptz = ptzBar();
+    var key = [lightCam, lightState, lightBusy, !!ptz].join('|');
+    var bar = document.getElementById('frigate-shell-lights');
+    // React re-renders Frigate's bar now and then: redraw only when something changed or ours is gone.
+    if (!force && key === lightDrawn && (!show || (bar && (!ptz || bar.parentElement === ptz)))) {
+      if (show) hidePtzButtons(true);   // Frigate may have re-created its buttons
+      return;
+    }
+    lightDrawn = key;
+    bar = lightBar();
+    bar.innerHTML = '';
+    hidePtzButtons(show);
+    if (!show) { bar.style.display = 'none'; return; }
+    bar.style.display = 'flex';
+    var inBar = bar.parentElement === ptz;
+    if (lightBusy) { bar.appendChild(lightButton(lightState !== 'on', lightState === 'on' ? 'Turning off…' : 'Turning on…', inBar)); return; }
+    if (lightState !== 'on') bar.appendChild(lightButton(true, 'Light on', inBar));
+    if (lightState !== 'off') bar.appendChild(lightButton(false, 'Light off', inBar));
+  }
+  // Called by the app: state is 'on' | 'off' | 'unknown' | 'none' (no light / not offered).
+  window.__frigateShellLight = function (camera, state, done) {
+    if (camera !== lightCam) return;
+    if (done) lightBusy = false;
+    lightState = state;
+    renderLights();
+  };
+  function checkLiveCamera() {
+    var cam = liveCamera();
+    if (cam === lightCam) return;
+    lightCam = cam; lightState = null; lightBusy = false;
+    renderLights();
+    if (lightTimer) { clearInterval(lightTimer); lightTimer = null; }
+    if (!cam) return;
+    post({ type: 'light-state', camera: cam });
+    lightTimer = setInterval(function () {
+      if (!lightBusy && lightCam && lightState !== 'none') post({ type: 'light-state', camera: lightCam });
+    }, 15000);
+  }
+  window.addEventListener('hashchange', checkLiveCamera);
+  window.addEventListener('popstate', checkLiveCamera);
+  setInterval(function () { checkLiveCamera(); renderLights(); }, 1000);   // URL changes via replaceState; React re-renders
+
   // Bubble phase on window: Frigate's own handlers (e.g. a menu closing on select) run
   // first, then the browser's default download is swapped for the app's.
   window.addEventListener('click', function (ev) {

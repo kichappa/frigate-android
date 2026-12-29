@@ -53,6 +53,7 @@
     <string name="push_channel_other">Other alerts</string>
     <string name="push_channel_other_desc">Any other alert, such as an animal</string>
     <string name="menu_sounds">Notification sounds</string>
+    <string name="light_failed">The light didn\'t respond. Try again.</string>
     <string name="push_channel_urgent">Unknown person at night</string>
     <string name="push_channel_urgent_desc">Urgent alerts from your Frigate server, such as someone it does not recognise inside at night. Uses the alarm sound.</string>
 
