@@ -167,6 +167,23 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent, fresh = true)
 
         updater = Updater(applicationContext)
+        if (BuildConfig.DEBUG) intent.getStringExtra("verify_apk")?.let { path ->   // test hook, debug builds only
+            kotlin.concurrent.thread {
+                val f = java.io.File(cacheDir, path)
+                try { updater.verify(f); Log.i("FrigateUpdate", "verify ok: $path") }
+                catch (e: SecurityException) { Log.w("FrigateUpdate", "verify refused: $path: ${e.message}") }
+            }
+        }
+        if (BuildConfig.DEBUG) intent.getStringExtra("approval_test")?.let { path ->   // test hook, debug builds only
+            kotlin.concurrent.thread {
+                val f = java.io.File(cacheDir, path)
+                val info = packageManager.getPackageArchiveInfo(f.path, 0)
+                val ok = info != null && Updater.releaseApproved(
+                    JSONObject(java.io.File(f.path + ".approval.json").readText()), f,
+                    "app.frigate.shell", info.longVersionCode, info.versionName ?: "")
+                Log.i("FrigateUpdate", "approval $path: ${if (ok) "valid" else "INVALID"}")
+            }
+        }
         // Release builds only: a locally built debug APK is signed with a different key,
         // so a release could never install over it.
         if (savedInstanceState == null && !BuildConfig.DEBUG) updater.check(::offerUpdate)
@@ -298,14 +315,17 @@ class MainActivity : ComponentActivity() {
      * Floodlight button (see Bridge): reads the light state for [camera], or switches it when [on]
      * is given, through the companion service, then tells the page. "none" hides the button
      * (no light for that camera, an older server without /lights, or not signed in).
+     * With [since] it watches instead: the server holds the request until the lamp is no longer
+     * [since] (or 25 s pass); [seq] goes back to the page so it can drop superseded watches.
      */
-    private fun lightCall(camera: String, on: Boolean?) {
+    private fun lightCall(camera: String, on: Boolean?, since: String? = null, seq: Int = 0) {
         if (!Regex("^[a-z0-9_]+$").matches(camera)) return
+        if (since != null && since !in setOf("on", "off", "unknown")) return
         val conn = Relay.connect(this)
         fun tell(state: String) = runOnUiThread {
             web.evaluateJavascript(
                 "window.__frigateShellLight && window.__frigateShellLight(${JSONObject.quote(camera)}, " +
-                    "${JSONObject.quote(state)}, ${on != null});", null,
+                    "${JSONObject.quote(state)}, ${on != null}, $seq);", null,
             )
         }
         if (conn == null) return tell("none")
@@ -318,16 +338,21 @@ class MainActivity : ComponentActivity() {
                         runOnUiThread { Toast.makeText(this, R.string.light_failed, Toast.LENGTH_SHORT).show() }
                     }
                 }
-                val s = JSONObject(String(Relay.call(conn, "/lights?camera=$camera", timeoutMs = 15_000)))
+                val s = if (since != null) {
+                    JSONObject(String(Relay.call(conn, "/lights?camera=$camera&since=$since&wait=25", timeoutMs = 35_000)))
+                } else {
+                    JSONObject(String(Relay.call(conn, "/lights?camera=$camera", timeoutMs = 15_000)))
+                }
                 tell(s.optString("light", "unknown"))
             } catch (e: java.io.IOException) {
                 val missing = e.message?.let { it.contains("404") || it.contains("403") } == true
                 if (on != null && !missing) {
                     runOnUiThread { Toast.makeText(this, R.string.light_failed, Toast.LENGTH_SHORT).show() }
                 }
-                tell(if (missing || e is Relay.NotSignedIn) "none" else "unknown")
+                // A watch that fails (network blip) keeps the last state; the page backs off 15 s.
+                tell(if (missing || e is Relay.NotSignedIn) "none" else since ?: "unknown")
             } catch (e: Exception) {
-                tell("unknown")
+                tell(since ?: "unknown")
             }
         }
     }
@@ -409,6 +434,13 @@ class MainActivity : ComponentActivity() {
         }
         CookieManager.getInstance().setAcceptCookie(true)
 
+        // Frigate serves its page code with a one-year cache lifetime, so a server-side change under
+        // the same file name would never reach the app. Drop cached files (not the login) once per
+        // app version; they download again on the next page load.
+        if (prefs.cacheClearedFor != BuildConfig.VERSION_CODE) {
+            web.clearCache(true)
+            prefs.cacheClearedFor = BuildConfig.VERSION_CODE
+        }
         web.webViewClient = Client()
         web.webChromeClient = Chrome()
         web.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
@@ -465,6 +497,7 @@ class MainActivity : ComponentActivity() {
             "update" -> checkForUpdatesNow()
             "light-state" -> lightCall(msg.optString("camera"), null)
             "light-set" -> lightCall(msg.optString("camera"), msg.optBoolean("on"))
+            "light-watch" -> lightCall(msg.optString("camera"), null, msg.optString("since"), msg.optInt("seq"))
             "sounds" -> if (Push.available(this)) Push.openSoundSettings(this)
             "theme" -> onPageTheme(msg.optString("bg"), msg.optBoolean("dark"))
             "download" -> startDownload(

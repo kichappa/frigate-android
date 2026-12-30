@@ -1,18 +1,25 @@
 # Publishes a new version. Installed apps offer it at their next launch.
 #   .\release.ps1 1.0.1 "What changed, shown in the update prompt"
-# Bumps appVersionName, builds the APK signed with the release key, commits everything,
-# tags vX.Y.Z, pushes, and creates the GitHub release with the APK attached.
+# Bumps appVersionName and builds the release APK UNSIGNED. The signing server signs it, but only
+# after a fingerprint approval on a trusted phone (the script prints the number to tap), and hands
+# back the signed APK plus the approval. Then it commits, tags vX.Y.Z, pushes, and creates the
+# GitHub release with the signed APK and its approval attached. Installed apps refuse an update
+# without a valid approval from a pinned phone.
+#
+# Needs the signing client from the Kichapps dash project ($Signer below) and this PC set up as
+# one of its clients.
 param(
     [Parameter(Mandatory = $true)][string]$Version,
-    [string]$Notes = ""
+    [string]$Notes = "",
+    [string]$Signer = "D:\Code\kichappsDash\client\release_approve.py"
 )
 $ErrorActionPreference = "Stop"
 
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version must look like 1.2.3" }
-if (-not (Test-Path "$PSScriptRoot\keystore.properties")) {
-    throw "keystore.properties is missing. Releases must be signed with the release key, or phones refuse the update."
-}
+if (-not (Test-Path $Signer)) { throw "Signing client not found: $Signer" }
 if (-not $Notes) { $Notes = "Version $Version." }
+$parts = $Version.Split('.') | ForEach-Object { [int]$_ }
+$code = $parts[0] * 10000 + $parts[1] * 100 + $parts[2]   # same rule as app/build.gradle.kts
 
 $gh = (Get-Command gh -ErrorAction SilentlyContinue).Source
 if (-not $gh) { $gh = "$env:USERPROFILE\.local\gh\bin\gh.exe" }
@@ -33,9 +40,18 @@ try {
     & .\gradlew.bat assembleRelease --console=plain
     if ($LASTEXITCODE -ne 0) { throw "Gradle build failed" }
     & .\gradlew.bat --stop | Out-Null   # the daemon holds ~1 GB
+    $unsigned = "app\build\outputs\apk\release\app-release-unsigned.apk"
+    if (-not (Test-Path $unsigned)) { throw "No unsigned release APK at $unsigned" }
 
-    $apk = "app\build\outputs\apk\release\frigate-$Version.apk"
-    Copy-Item "app\build\outputs\apk\release\app-release.apk" $apk -Force
+    # Signing server: upload, tap the number on the phone, get back the signed APK + approval.
+    $out = Join-Path $PSScriptRoot "build\signed-$Version"
+    New-Item -ItemType Directory -Force $out | Out-Null
+    $env:KICHAPPS_APK_DIR = $out
+    & python $Signer app.frigate.shell $code $Version (Resolve-Path $unsigned).Path
+    if ($LASTEXITCODE -ne 0) { throw "Signing was not approved or failed" }
+    $apk = Join-Path $out "Frigate-$Version.apk"
+    $approval = Join-Path $out "Frigate-$Version.approval.json"
+    foreach ($f in $apk, $approval) { if (-not (Test-Path $f)) { throw "Missing $f from the signing server" } }
 
     # git writes ordinary progress and line-ending notices to stderr, which "Stop" turns into a
     # failure in Windows PowerShell; the exit codes below are what decide.
@@ -50,7 +66,7 @@ try {
     git push origin HEAD --tags
     if ($LASTEXITCODE -ne 0) { throw "git push failed" }
 
-    & $gh release create "v$Version" $apk --title "v$Version" --notes $Notes
+    & $gh release create "v$Version" $apk $approval --title "v$Version" --notes $Notes
     if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
     Write-Host "Released v$Version"
 } finally {

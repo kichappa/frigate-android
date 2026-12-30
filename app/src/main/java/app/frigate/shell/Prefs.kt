@@ -16,6 +16,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_ASKED_NOTIFICATIONS, false)
         set(value) = sp.edit().putBoolean(KEY_ASKED_NOTIFICATIONS, value).apply()
 
+    /** App version that last cleared the WebView's file cache (see MainActivity). */
+    var cacheClearedFor: Int
+        get() = sp.getInt("cache_cleared_for", 0)
+        set(value) = sp.edit().putInt("cache_cleared_for", value).apply()
+
     fun pinFor(hostPort: String): String? = sp.getString(PIN_PREFIX + hostPort, null)
 
     fun setPin(hostPort: String, fingerprint: String) =

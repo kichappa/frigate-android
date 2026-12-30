@@ -20,13 +20,9 @@ val appVersionCode = appVersionName.split(".").map { it.toInt() }
     .let { (major, minor, patch) -> major * 10000 + minor * 100 + patch }
 val updateRepo = providers.gradleProperty("updateRepo").getOrElse("")
 
-// Release signing key, kept out of git: keystore.properties in the project root with
-// storeFile, storePassword, keyAlias, keyPassword. Every release must use the same key,
-// or phones refuse the update.
-val keystoreProps = Properties().apply {
-    val f = rootProject.file("keystore.properties")
-    if (f.exists()) f.inputStream().use { load(it) }
-}
+// Release APKs are built UNSIGNED: the signing key lives only on the signing server, which
+// signs after a fingerprint approval on a trusted phone (see release.ps1). Debug builds use the
+// usual debug key.
 
 // Optional server address pre-filled on the setup screen, from local.properties (not in
 // git), e.g. defaultServer=https://192.168.1.10:8971
@@ -50,21 +46,9 @@ android {
         buildConfigField("String", "DEFAULT_SERVER", "\"$defaultServer\"")
     }
 
-    signingConfigs {
-        if (!keystoreProps.isEmpty) {
-            create("release") {
-                storeFile = file(keystoreProps.getProperty("storeFile"))
-                storePassword = keystoreProps.getProperty("storePassword")
-                keyAlias = keystoreProps.getProperty("keyAlias")
-                keyPassword = keystoreProps.getProperty("keyPassword")
-            }
-        }
-    }
-
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.findByName("release")
             // Published APKs carry no private address; the user types it once.
             buildConfigField("String", "DEFAULT_SERVER", "\"\"")
         }

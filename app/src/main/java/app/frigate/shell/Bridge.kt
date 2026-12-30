@@ -180,10 +180,10 @@ object Bridge {
   else watchMenus();
 
   // Floodlight button on a single camera's live view (Frigate's URL is /#<camera>). Shows only
-  // the action that makes sense: "Light on" while the lamp is off, "Light off" while it is on
+  // the action that makes sense: "Turn light on" while the lamp is off, "Turn light off" while it is on
   // (both if the state is unknown). The app asks the companion service; nothing shows when the
   // server has no lights for that camera.
-  var lightCam = null, lightState = null, lightBusy = false, lightTimer = null;
+  var lightCam = null, lightState = null, lightBusy = false;
   function liveCamera() {
     var p = location.pathname.replace(/\/+$/, '');
     var h = decodeURIComponent((location.hash || '').slice(1));
@@ -267,28 +267,46 @@ object Bridge {
     if (!show) { bar.style.display = 'none'; return; }
     bar.style.display = 'flex';
     var inBar = bar.parentElement === ptz;
-    if (lightBusy) { bar.appendChild(lightButton(lightState !== 'on', lightState === 'on' ? 'Turning off…' : 'Turning on…', inBar)); return; }
-    if (lightState !== 'on') bar.appendChild(lightButton(true, 'Light on', inBar));
-    if (lightState !== 'off') bar.appendChild(lightButton(false, 'Light off', inBar));
+    if (lightBusy) { bar.appendChild(lightButton(lightState !== 'on', lightState === 'on' ? 'Turning light off…' : 'Turning light on…', inBar)); return; }
+    if (lightState !== 'on') bar.appendChild(lightButton(true, 'Turn light on', inBar));
+    if (lightState !== 'off') bar.appendChild(lightButton(false, 'Turn light off', inBar));
   }
   // Called by the app: state is 'on' | 'off' | 'unknown' | 'none' (no light / not offered).
-  window.__frigateShellLight = function (camera, state, done) {
+  // Watching: the app holds one request open per camera ("tell me when the lamp is no longer
+  // <state>", up to 25 s) so a switch made anywhere shows within about a second. A server
+  // that answers at once with no change doesn't support that: fall back to every 15 s.
+  var watchSeq = 0, watchTimer = null, watchSent = 0;
+  function watch(delay) {
+    if (watchTimer) clearTimeout(watchTimer);
+    var seq = ++watchSeq;
+    watchTimer = setTimeout(function () {
+      watchTimer = null;
+      if (seq !== watchSeq || !lightCam || lightState === null || lightState === 'none') return;
+      if (document.hidden || lightBusy) { watch(5000); return; }
+      watchSent = Date.now();
+      post({ type: 'light-watch', camera: lightCam, since: lightState, seq: seq });
+    }, delay);
+  }
+  window.__frigateShellLight = function (camera, state, done, seq) {
     if (camera !== lightCam) return;
     if (done) lightBusy = false;
+    var prev = lightState;
     lightState = state;
     renderLights();
+    if (state === 'none') return;
+    if (!seq) { watch(0); return; }        // first read or a switch: (re)start watching
+    if (seq !== watchSeq) return;          // an older watch; the newer one carries on
+    watch(Date.now() - watchSent < 3000 && state === prev ? 15000 : 250);
   };
   function checkLiveCamera() {
     var cam = liveCamera();
     if (cam === lightCam) return;
     lightCam = cam; lightState = null; lightBusy = false;
     renderLights();
-    if (lightTimer) { clearInterval(lightTimer); lightTimer = null; }
+    watchSeq++;
+    if (watchTimer) { clearTimeout(watchTimer); watchTimer = null; }
     if (!cam) return;
     post({ type: 'light-state', camera: cam });
-    lightTimer = setInterval(function () {
-      if (!lightBusy && lightCam && lightState !== 'none') post({ type: 'light-state', camera: lightCam });
-    }, 15000);
   }
   window.addEventListener('hashchange', checkLiveCamera);
   window.addEventListener('popstate', checkLiveCamera);
