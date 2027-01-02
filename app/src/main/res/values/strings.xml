@@ -38,6 +38,9 @@
     <string name="update_permission_open">Open settings</string>
     <string name="update_checking">Checking for updates…</string>
     <string name="update_latest">You have the latest version (%1$s).</string>
+    <string name="update_push_body">Version %1$s of the Frigate app is ready. Tap to install.</string>
+    <string name="push_channel_updates">App updates</string>
+    <string name="push_channel_updates_desc">A new version of this app is available</string>
     <string name="update_check_failed">Could not check for updates. Try again later.</string>
     <string name="update_debug_build">This is a test build, so it does not update itself.</string>
     <string name="update_needs_permission">Updates need \"Allow from this source\" turned on for Frigate.</string>

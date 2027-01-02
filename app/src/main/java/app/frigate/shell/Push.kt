@@ -53,6 +53,9 @@ object Push {
     const val CHANNEL_WALL = "wall"
     const val CHANNEL_VEHICLE = "vehicle"
     const val CHANNEL_OTHER = "other"
+    /** "A new version of this app is out": pushed by the relay when a new GitHub release appears. */
+    const val CHANNEL_APP_UPDATES = "app_updates"
+    private const val UPDATE_NOTIFICATION_ID = 0x0fa5e
     private val URGENT_VIBRATION = longArrayOf(0, 600, 250, 600, 250, 900)
     private const val RELAY_PORT = 8091
 
@@ -99,6 +102,10 @@ object Push {
                     .apply { description = context.getString(desc) },
             )
         }
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_APP_UPDATES, context.getString(R.string.push_channel_updates), NotificationManager.IMPORTANCE_DEFAULT)
+                .apply { description = context.getString(R.string.push_channel_updates_desc) },
+        )
         if (nm.getNotificationChannel(CHANNEL_URGENT) == null) {
             val alarm = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ALARM)
@@ -160,7 +167,14 @@ object Push {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
+        if (data["type"] == "app_update") return showAppUpdate(context, data)
         val reviewId = data["review_id"] ?: return
+        // A later push for the same alert (e.g. a name found afterwards) only refreshes a
+        // notification that is still showing; one the user already dismissed stays dismissed.
+        if (data["update"] == "1") {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            if (nm != null && nm.activeNotifications.none { it.id == reviewId.hashCode() }) return
+        }
         val prefs = Prefs(context)
         val server = prefs.serverUrl
         val open = Intent(context, MainActivity::class.java).apply {
@@ -189,6 +203,33 @@ object Push {
                 .setStyle(NotificationCompat.BigPictureStyle().bigPicture(bmp).bigLargeIcon(null as Bitmap?))
         }
         NotificationManagerCompat.from(context).notify(reviewId.hashCode(), builder.build())
+    }
+
+    /**
+     * "Version X is ready": only when X is newer than this build, so a phone that already
+     * updated (or a push that arrives twice) shows nothing. Tapping opens the app's own update
+     * prompt, which downloads and verifies the release as usual.
+     */
+    private fun showAppUpdate(context: Context, data: Map<String, String>) {
+        val version = data["version"]?.removePrefix("v") ?: return
+        if (!Updater.isNewer(version, BuildConfig.VERSION_NAME)) return
+        val open = Intent(context, MainActivity::class.java).apply {
+            action = MainActivity.ACTION_CHECK_UPDATE
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val tap = PendingIntent.getActivity(
+            context, UPDATE_NOTIFICATION_ID, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_APP_UPDATES)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(context.getString(R.string.update_title))
+            .setContentText(context.getString(R.string.update_push_body, version))
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(tap)
+            .build()
+        NotificationManagerCompat.from(context).notify(UPDATE_NOTIFICATION_ID, notification)
     }
 
     /** The alert's thumbnail from Frigate, when the phone can reach it (home network). */

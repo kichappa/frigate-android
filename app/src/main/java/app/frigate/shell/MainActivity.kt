@@ -91,11 +91,18 @@ class MainActivity : ComponentActivity() {
     private val askNotifications =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
-    private val backCallback = object : OnBackPressedCallback(false) {
+    // Always on, so Back can first close whatever Frigate has open over the page (the settings
+    // drop-up, a menu, a dialog) before it goes back a page or leaves the app.
+    private val backCallback = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
-            when {
-                customView != null -> exitFullscreen()
-                web.canGoBack() -> web.goBack()
+            if (customView != null) return exitFullscreen()
+            web.evaluateJavascript(CLOSE_OVERLAY_JS) { closed ->
+                if (closed == "true") return@evaluateJavascript
+                if (web.canGoBack()) return@evaluateJavascript web.goBack()
+                // Nothing to close or go back to: Android's default (leave the app).
+                isEnabled = false
+                onBackPressedDispatcher.onBackPressed()
+                isEnabled = true
             }
         }
     }
@@ -290,6 +297,8 @@ class MainActivity : ComponentActivity() {
             isOurPage -> web.loadUrl(link.toString())
             fresh -> loadServer()
         }
+        // A fresh start already checks for updates in onCreate; an app that was open checks now.
+        if (intent?.action == ACTION_CHECK_UPDATE && !fresh) checkForUpdatesNow()
     }
 
     /** Server-provided "Who is this?" game config; null until the server says it has one. */
@@ -594,7 +603,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun updateBackCallback() {
-        backCallback.isEnabled = customView != null || web.canGoBack()
+        backCallback.isEnabled = true   // see backCallback: it decides per press
     }
 
     // ---- errors and certificates -----------------------------------------------------
@@ -772,6 +781,18 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val ACTION_SERVER_SETTINGS = "app.frigate.shell.SERVER_SETTINGS"
+        /** From the "update available" notification: show the update prompt. */
+        const val ACTION_CHECK_UPDATE = "app.frigate.shell.CHECK_UPDATE"
+
+        /** If Frigate shows a drawer, dialog or menu, closes it with Escape (as its own Esc key
+         *  does) and returns true; otherwise returns false. */
+        private const val CLOSE_OVERLAY_JS = """(function () {
+  var open = document.querySelector('[role=dialog][data-state=open],[role=alertdialog][data-state=open],' +
+    '[role=menu][data-state=open],[role=listbox],[data-radix-popper-content-wrapper]');
+  if (!open) return false;
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+  return true;
+})()"""
 
         private val CSS_RGB = Regex("""rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+%?))?\s*\)""")
 
