@@ -107,7 +107,16 @@ object Bridge {
       // bell-ring
       sounds: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M22 8c0-2.3-.8-4.3-2-6"/>' +
               '<path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>' +
-              '<path d="M4 2C2.8 3.7 2 5.7 2 8"/>'
+              '<path d="M4 2C2.8 3.7 2 5.7 2 8"/>',
+      // disc (Frigate's Export tab uses a disc icon)
+      exports: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="2"/>',
+      // eye / eye-off
+      show: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/>' +
+            '<circle cx="12" cy="12" r="3"/>',
+      hide: '<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/>' +
+            '<path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/>' +
+            '<path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/>' +
+            '<path d="m2 2 20 20"/>'
     };
     var SVG = 'http://www.w3.org/2000/svg';
     function icon(kind, like) {
@@ -132,7 +141,7 @@ object Bridge {
       svg.innerHTML = ICONS[kind];
       return svg;
     }
-    function entry(id, text, type) {
+    function entry(id, text, type, onClick) {
       if (box.querySelector('#' + id)) return;
       // A copy of one of Frigate's own rows (same structure, classes and spacing), with our
       // icon and text, so the entries look like the rest of the menu in every theme.
@@ -161,10 +170,31 @@ object Bridge {
       item.addEventListener('click', function (ev) {
         ev.preventDefault();
         ev.stopPropagation();
-        post({ type: type });
+        if (onClick) onClick(); else post({ type: type });
       }, true);
       row.parentNode.insertBefore(item, row);
     }
+    function closeMenu() {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    }
+    // "Exports": Frigate's own (hidden) Export tab link, so React Router navigates as usual.
+    entry('frigate-shell-exports', 'Exports', 'exports', function () {
+      closeMenu();
+      var link = document.querySelector('[data-fs-bar] a[href$="/export"]') ||
+                 document.querySelector('a[href$="/export"]');
+      if (link) link.click();
+      else location.href = '/export';
+    });
+    // Show/hide the Export tab in the bottom bar. Only one of the two is in the menu at a time.
+    var shown = showExportTab();
+    var stale = box.querySelector(shown ? '#frigate-shell-tab-show' : '#frigate-shell-tab-hide');
+    if (stale) stale.remove();
+    entry(shown ? 'frigate-shell-tab-hide' : 'frigate-shell-tab-show',
+          shown ? 'Hide Export tab' : 'Show Export tab', shown ? 'hide' : 'show', function () {
+      try { localStorage.setItem('frigateShellShowExport', shown ? '0' : '1'); } catch (e) {}
+      applyExportTab();
+      closeMenu();
+    });
     var game = window.__frigateShellGame;
     if (game) entry('frigate-shell-game', game.title || 'Who is this?', 'game');
     var sounds = window.__frigateShellSounds;
@@ -311,6 +341,313 @@ object Bridge {
   window.addEventListener('hashchange', checkLiveCamera);
   window.addEventListener('popstate', checkLiveCamera);
   setInterval(function () { checkLiveCamera(); renderLights(); }, 1000);   // URL changes via replaceState; React re-renders
+
+  // ---- Phone layout tweaks (CSS) ----
+  //  - History view: hide the camera button next to Back ("Go to the main camera live view");
+  //    the Live tab in the bottom bar does the same.
+  //  - Bottom bar: Frigate's tablet size (64 px bar, 52 px targets, 26 px icons) instead of the
+  //    48 px bar whose icons shrink to 20 px when six items don't fit, e.g. on a Galaxy S23.
+  function addStyles() {
+    if (document.getElementById('frigate-shell-style')) return;
+    var st = document.createElement('style');
+    st.id = 'frigate-shell-style';
+    st.textContent =
+      'button[aria-label="Go to the main camera live view"]{display:none!important}' +
+      '[data-fs-bar]{height:64px!important;padding-bottom:4px}' +
+      // Export tab hidden for now (exports are still made and kept; this only hides the tab)
+      'html:not(.fs-show-export) [data-fs-bar] a[href$="/export"]{display:none!important}' +
+      '[data-fs-bar]>*{min-width:52px;min-height:52px}' +
+      '[data-fs-bar] svg{width:26px!important;height:26px!important}' +
+      '#pageRoot[data-fs-root]{bottom:64px!important}' +
+      '[data-fs-timeline]{touch-action:none}' +
+      '[data-fs-timeline]>[role="scrollbar"]:not(.export-start):not(.export-end){pointer-events:none}' +
+      '.fs-ruler-over{position:absolute;z-index:25;overflow:hidden;pointer-events:none}' +
+      '.fs-ruler-date,.fs-midnight span{position:absolute;left:50%;transform:translateX(-50%);' +
+        'white-space:nowrap;font-size:10px;line-height:14px;padding:0 6px;border-radius:7px;' +
+        'color:hsl(var(--muted-foreground));background:hsl(var(--background)/.8)}' +
+      '.fs-ruler-date{bottom:6px}.fs-ruler-date:empty{display:none}' +
+      '.fs-midnight{position:absolute;left:0;right:0;height:0;' +
+        'border-top:1px dashed hsl(var(--muted-foreground)/.6)}' +
+      // old day sits below Frigate's own "12:00 AM" label, which is drawn just under the line
+      '.fs-midnight .fs-day-new{bottom:3px}.fs-midnight .fs-day-old{top:13px}';
+    (document.head || document.documentElement).appendChild(st);
+  }
+  addStyles();
+  // Export tab: hidden unless turned on from the settings menu (remembered on this phone).
+  function showExportTab() {
+    try { return localStorage.getItem('frigateShellShowExport') === '1'; } catch (e) { return false; }
+  }
+  function applyExportTab() { document.documentElement.classList.toggle('fs-show-export', showExportTab()); }
+  applyExportTab();
+  function markBottomBar() {
+    var root = document.getElementById('pageRoot');
+    if (!root || !root.parentElement || root.hasAttribute('data-fs-root')) return;
+    if (parseFloat(getComputedStyle(root).left) !== 0) return;   // desktop layout: sidebar instead
+    var bar = Array.prototype.find.call(root.parentElement.children, function (el) {
+      return el !== root && el.querySelector('a[href$="/review"]');
+    });
+    if (!bar) return;
+    bar.setAttribute('data-fs-bar', '1');
+    root.setAttribute('data-fs-root', '1');
+  }
+
+  // ---- Review / history timelines: fixed centre line, the timeline moves under it ----
+  // Frigate's timeline is a scrolling column with a red handle you drag. Here the handle stays
+  // at the middle of the timeline and a drag anywhere on the timeline (with a fling) moves the
+  // time under it. Near the newest/oldest end the column can't scroll further, so the handle
+  // moves toward that edge. The time is set through Frigate's own setHandlebarTime (read from
+  // the React props of its ReviewTimeline), so the video follows exactly as with its handle.
+  // Export handles keep Frigate's own dragging.
+  var SEG = 8;   // Frigate's segment height in px
+  function timelineProps(tl) {
+    var key = Object.keys(tl).find(function (k) { return k.indexOf('__reactFiber$') === 0; });
+    for (var f = key && tl[key]; f; f = f.return) {
+      var p = f.memoizedProps;
+      if (p && typeof p.setHandlebarTime === 'function' && Array.isArray(p.segments) &&
+          typeof p.segmentDuration === 'number' && p.showHandlebar) return p;
+    }
+    return null;
+  }
+  function handleOf(tl) {
+    return Array.prototype.find.call(tl.children, function (c) {
+      return c.getAttribute('role') === 'scrollbar' && !/export-(start|end)/.test(c.className);
+    });
+  }
+  // Rows from the top (newest) as a fraction; the same mapping Frigate's drag code uses.
+  function rowOf(p, t) {
+    var s = p.segments, d = p.segmentDuration;
+    for (var i = 0; i < s.length; i++) if (s[i] <= t) return i - (t - s[i]) / d;
+    return s.length - 1;
+  }
+  function timeOf(p, r) {
+    var s = p.segments, d = p.segmentDuration;
+    var i = Math.max(0, Math.min(s.length - 1, Math.floor(r) + 1));
+    return s[i] + d * (i - r);
+  }
+  function clampRow(p, r) {
+    var newest = rowOf(p, Math.min(Date.now() / 1000, p.segments[0] + p.segmentDuration));
+    return Math.max(newest, Math.min(p.segments.length - 1, r));
+  }
+  // Scroll so the line sits at the middle of the ruler. The browser clamps scrollTop, so near
+  // the newest/oldest end the line slides toward that edge instead: min/max, no other cases.
+  function centre(tl, row) {
+    var h = handleOf(tl);
+    var line = h ? h.getBoundingClientRect().height / 2 : 10;
+    tl.scrollTop = row * SEG - 2 + line - tl.clientHeight / 2;
+  }
+  // The line's row, read from where the line actually is (not from React state, which can lag).
+  function handleRow(tl) {
+    var h = handleOf(tl), top = h ? parseFloat(h.style.top) : NaN;
+    return isNaN(top) ? null : (top + 2) / SEG;
+  }
+  // While a drag or fling runs, `scrub` holds the timeline and the row the line must show.
+  // Frigate is told it is being scrubbed (as its own handle does), so the player stops writing
+  // its playback time back into the timeline, and any re-render that moves the line back to an
+  // older committed time is undone before it paints (see the observer in scanTimelines).
+  var tlDrag = null, tlFling = null, tlCommit = 0, scrub = null;
+  function scrubStart(tl) {
+    if (scrub) return;
+    scrub = { tl: tl, r: null };
+    var p = timelineProps(tl);
+    if (p && typeof p.onHandlebarDraggingChange === 'function') p.onHandlebarDraggingChange(true);
+  }
+  function scrubEnd() {
+    var s = scrub;
+    if (!s) return;
+    if (s.r !== null) setRow(s.tl, s.r, true);
+    scrub = null;
+    var p = timelineProps(s.tl);
+    if (p && typeof p.onHandlebarDraggingChange === 'function') p.onHandlebarDraggingChange(false);
+  }
+  function setRow(tl, r, final) {
+    var p = timelineProps(tl);
+    if (!p) return r;
+    r = clampRow(p, r);
+    if (scrub && scrub.tl === tl) scrub.r = r;
+    var h = handleOf(tl);
+    if (h) h.style.top = (r * SEG - 2) + 'px';
+    centre(tl, r);
+    var now = performance.now();
+    if (final || now - tlCommit > 100) { tlCommit = now; p.setHandlebarTime(timeOf(p, r)); }
+    return r;
+  }
+  function stopFling() { if (tlFling) { cancelAnimationFrame(tlFling); tlFling = null; } }
+  function tlStart(ev) {
+    var tl = ev.currentTarget, p = timelineProps(tl);
+    stopFling();   // a fling caught by a new touch stays scrubbing until that touch ends
+    if (!p || ev.touches.length !== 1 || tl.querySelector('.export-start')) { tlDrag = null; scrubEnd(); return; }
+    var y = ev.touches[0].clientY;
+    var r0 = scrub && scrub.tl === tl && scrub.r !== null ? scrub.r : handleRow(tl);
+    if (r0 === null) r0 = rowOf(p, p.handlebarTime || p.segments[0]);
+    tlDrag = { tl: tl, y0: y, r0: r0, r: null, moved: false, samples: [[performance.now(), y]] };
+  }
+  function tlMove(ev) {
+    if (!tlDrag || ev.currentTarget !== tlDrag.tl || ev.touches.length !== 1) return;
+    var y = ev.touches[0].clientY, dy = y - tlDrag.y0;
+    if (!tlDrag.moved && Math.abs(dy) < 6) return;   // still a tap: leave it to Frigate
+    if (!tlDrag.moved) scrubStart(tlDrag.tl);
+    tlDrag.moved = true;
+    ev.preventDefault();
+    ev.stopPropagation();
+    tlDrag.samples.push([performance.now(), y]);
+    if (tlDrag.samples.length > 6) tlDrag.samples.shift();
+    tlDrag.r = setRow(tlDrag.tl, tlDrag.r0 - dy / SEG);   // content follows the finger
+  }
+  function tlEnd() {
+    var d = tlDrag;
+    tlDrag = null;
+    if (!d || !d.moved || d.r === null) { scrubEnd(); return; }
+    var a = d.samples[0], b = d.samples[d.samples.length - 1];
+    var v = b[0] - a[0] > 0 ? (b[1] - a[1]) / (b[0] - a[0]) : 0;   // px per ms
+    if (performance.now() - b[0] > 80 || Math.abs(v) < 0.3) { scrubEnd(); return; }   // held still, then lifted
+    var r = d.r, last = performance.now();
+    (function step() {
+      var now = performance.now(), dt = now - last;
+      last = now;
+      var next = r - v * dt / SEG;
+      v *= Math.pow(0.995, dt);
+      var got = setRow(d.tl, next, false);
+      if (Math.abs(v) < 0.02 || got !== next) { tlFling = null; scrubEnd(); return; }   // stopped or hit an end
+      r = got;
+      tlFling = requestAnimationFrame(step);
+    })();
+  }
+  // Keep the handle centred while the video plays or Frigate moves it (when nobody is touching).
+  function follow(tl) {
+    if (scrub && scrub.tl === tl) {   // Frigate re-rendered the line at an older time: put it back
+      var h = handleOf(tl), want = scrub.r === null ? null : (scrub.r * SEG - 2) + 'px';
+      if (h && want && h.style.top !== want) { h.style.top = want; centre(tl, scrub.r); }
+      return;
+    }
+    if (tlDrag || tlFling || tl.querySelector('.export-start')) return;
+    var r = handleRow(tl);   // video playing, or Frigate moved the line (e.g. a seek landed elsewhere)
+    if (r !== null) centre(tl, r);
+  }
+  function scanTimelines() {
+    markBottomBar();
+    Array.prototype.forEach.call(document.querySelectorAll('[role="scrollbar"]'), function (h) {
+      var tl = h.parentElement;
+      if (!tl || tl.hasAttribute('data-fs-timeline') || /export-(start|end)/.test(h.className)) return;
+      if (!timelineProps(tl)) return;
+      tl.setAttribute('data-fs-timeline', '1');
+      tl.addEventListener('touchstart', tlStart, { passive: true });
+      tl.addEventListener('touchmove', tlMove, { passive: false });
+      tl.addEventListener('touchend', tlEnd, { passive: true });
+      tl.addEventListener('touchcancel', tlEnd, { passive: true });
+      new MutationObserver(function () { follow(tl); })
+        .observe(h, { attributes: true, attributeFilter: ['style'] });
+      setTimeout(function () { follow(tl); }, 300);
+    });
+    // Safety net: anything that scrolls the ruler without moving the line (Frigate's own
+    // scrollToSegment, a resize, a zoom) is undone here.
+    Array.prototype.forEach.call(document.querySelectorAll('[data-fs-timeline]'), follow);
+  }
+  setInterval(scanTimelines, 500);
+
+  // ---- Dates on every ruler ----
+  // Frigate's ruler shows only times. An overlay the size of the ruler (it does not scroll)
+  // holds a small fixed label at the bottom with the date at the red line (or at the middle of
+  // the ruler where there is no line, e.g. the alerts list). When a midnight is in view it gets a
+  // dashed line with the new day's date just above it and the old day's just below, moving with
+  // the ruler; the fixed label hides meanwhile so the same date is not shown twice. All in
+  // Frigate's configured timezone.
+  var uiZone = null, dayFmt = null, keyFmt = null;
+  fetch('/api/config', { credentials: 'include' }).then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (c) { uiZone = c && c.ui && c.ui.timezone || null; dayFmt = keyFmt = null; })
+    .catch(function () {});
+  function fmt(o) {
+    try { if (uiZone) o.timeZone = uiZone; return new Intl.DateTimeFormat(undefined, o); }
+    catch (e) { delete o.timeZone; return new Intl.DateTimeFormat(undefined, o); }
+  }
+  function dayText(t) {
+    if (!dayFmt) dayFmt = fmt({ weekday: 'short', month: 'short', day: 'numeric' });
+    return dayFmt.format(new Date(t * 1000));
+  }
+  function dayKey(t) {
+    if (!keyFmt) keyFmt = fmt({ year: 'numeric', month: 'numeric', day: 'numeric' });
+    return keyFmt.format(new Date(t * 1000));
+  }
+  // Midnights (first second of a day) between times a < b, newest first.
+  var mnCache = {};
+  function midnights(a, b) {
+    var out = [], lo = Math.floor(a), hi = Math.ceil(b);
+    for (var guard = 0; guard < 8 && dayKey(lo) !== dayKey(hi); guard++) {
+      var k = dayKey(lo), l = lo, h = hi;   // dayKey(l) === k, dayKey(h) !== k
+      var ck = k + '|' + (uiZone || '');
+      if (mnCache[ck] && mnCache[ck] > lo && mnCache[ck] <= hi) l = mnCache[ck] - 1, h = mnCache[ck];
+      while (h - l > 1) { var m = Math.floor((l + h) / 2); if (dayKey(m) === k) l = m; else h = m; }
+      mnCache[ck] = h;
+      out.unshift(h);
+      lo = h;
+    }
+    return out;
+  }
+  function rulerProps(tl) {
+    var key = Object.keys(tl).find(function (k) { return k.indexOf('__reactFiber$') === 0; });
+    // Only the ruler's own component (a step or two up), so other scroll areas on the page that
+    // merely sit inside a view with these props are not mistaken for a ruler.
+    for (var f = key && tl[key], n = 0; f && n < 3; f = f.return, n++) {
+      var p = f.memoizedProps;
+      if (p && Array.isArray(p.segments) && p.segments.length && typeof p.segmentDuration === 'number' &&
+          'timelineStartAligned' in p) return p;
+    }
+    return null;
+  }
+  function setText(el, txt) { if (el.textContent !== txt) el.textContent = txt; }
+  function updateDate(tl) {
+    var ov = tl.__fsOver, p = rulerProps(tl);
+    if (!ov || !p) return;
+    // The overlay covers exactly the ruler (its parent can be wider, e.g. the history view).
+    var s = ov.style, px = function (v) { return v + 'px'; };
+    if (s.left !== px(tl.offsetLeft)) s.left = px(tl.offsetLeft);
+    if (s.top !== px(tl.offsetTop)) s.top = px(tl.offsetTop);
+    if (s.width !== px(tl.offsetWidth)) s.width = px(tl.offsetWidth);
+    if (s.height !== px(tl.offsetHeight)) s.height = px(tl.offsetHeight);
+
+    var H = tl.clientHeight, top = tl.scrollTop;
+    var mids = midnights(timeOf(p, (top + H) / SEG), timeOf(p, top / SEG));
+    var marks = ov.__marks;
+    while (marks.length < mids.length) {
+      var m = document.createElement('div');
+      m.className = 'fs-midnight';
+      m.innerHTML = '<span class="fs-day-new"></span><span class="fs-day-old"></span>';
+      ov.appendChild(m);
+      marks.push(m);
+    }
+    marks.forEach(function (m, i) {
+      if (i >= mids.length) { m.style.display = 'none'; return; }
+      m.style.display = '';
+      m.style.top = px(rowOf(p, mids[i]) * SEG - top);
+      setText(m.firstChild, dayText(mids[i]));
+      setText(m.lastChild, dayText(mids[i] - 1));
+    });
+
+    var chip = ov.__chip;
+    chip.style.display = mids.length ? 'none' : '';
+    var r = handleOf(tl) ? handleRow(tl) : null;
+    if (r === null) r = (top + H / 2) / SEG;
+    setText(chip, dayText(timeOf(p, r)));
+  }
+  function scanRulers() {
+    Array.prototype.forEach.call(document.querySelectorAll('div.no-scrollbar.overflow-y-auto'), function (tl) {
+      if (tl.__fsOver && tl.__fsOver.isConnected) { updateDate(tl); return; }
+      if (!rulerProps(tl)) return;
+      var host = tl.parentElement;
+      if (!host) return;
+      if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+      var ov = document.createElement('div');
+      ov.className = 'fs-ruler-over';
+      ov.__marks = [];
+      ov.__chip = document.createElement('div');
+      ov.__chip.className = 'fs-ruler-date';
+      ov.appendChild(ov.__chip);
+      host.appendChild(ov);
+      tl.__fsOver = ov;
+      tl.addEventListener('scroll', function () { updateDate(tl); }, { passive: true });
+      updateDate(tl);
+    });
+  }
+  setInterval(scanRulers, 300);
 
   // Bubble phase on window: Frigate's own handlers (e.g. a menu closing on select) run
   // first, then the browser's default download is swapped for the app's.
