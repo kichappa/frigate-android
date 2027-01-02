@@ -1,4 +1,5 @@
-# Publishes a new version. Installed apps offer it at their next launch.
+# Publishes a new version. Installed apps offer it at their next launch, and (if local.properties
+# has releaseNotifyUrl) the alert relay pushes an "update available" notification right away.
 #   .\release.ps1 1.0.1 "What changed, shown in the update prompt"
 # Bumps appVersionName and builds the release APK UNSIGNED. The signing server signs it, but only
 # after a fingerprint approval on a trusted phone (the script prints the number to tap), and hands
@@ -69,6 +70,29 @@ try {
     & $gh release create "v$Version" $apk $approval --title "v$Version" --notes $Notes
     if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
     Write-Host "Released v$Version"
+
+    # Ask the alert relay to tell the phones now. The poke carries nothing: the relay reads the
+    # latest release from GitHub itself and pushes only if it is new, so no secret is needed and
+    # certificate checks are skipped (a fake relay could only fail to notify). The relay address
+    # is private, so it lives in the git-ignored local.properties as releaseNotifyUrl=https://host:8091
+    $lp = Join-Path $PSScriptRoot "local.properties"
+    $relay = if (Test-Path $lp) {
+        (Select-String -Path $lp -Pattern '^\s*releaseNotifyUrl\s*=\s*(\S+)' | Select-Object -First 1).Matches.Groups[1].Value
+    }
+    if ($relay) {
+        $poke = @'
+import ssl, sys, urllib.request as u
+c = ssl.create_default_context(); c.check_hostname = False; c.verify_mode = ssl.CERT_NONE
+try:
+    r = u.urlopen(u.Request(sys.argv[1].rstrip("/") + "/push/app-release", data=b"", method="POST"), context=c, timeout=20)
+    print("Relay:", r.status, r.read().decode(errors="replace")[:200])
+except Exception as e:
+    print("Relay not reached (phones still see the update at next launch):", e)
+'@
+        & python -c $poke $relay
+    } else {
+        Write-Host "No releaseNotifyUrl in local.properties: phones see the update at next launch."
+    }
 } finally {
     Pop-Location
 }

@@ -116,7 +116,9 @@ object Bridge {
       hide: '<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/>' +
             '<path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/>' +
             '<path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/>' +
-            '<path d="m2 2 20 20"/>'
+            '<path d="m2 2 20 20"/>',
+      // arrow-up-down
+      reorder: '<path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/>'
     };
     var SVG = 'http://www.w3.org/2000/svg';
     function icon(kind, like) {
@@ -195,6 +197,10 @@ object Bridge {
       applyExportTab();
       closeMenu();
     });
+    entry('frigate-shell-reorder', 'Reorder cameras', 'reorder', function () {
+      closeMenu();
+      openReorder();
+    });
     var game = window.__frigateShellGame;
     if (game) entry('frigate-shell-game', game.title || 'Who is this?', 'game');
     var sounds = window.__frigateShellSounds;
@@ -208,6 +214,129 @@ object Bridge {
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchMenus);
   else watchMenus();
+
+  // ---- Camera order on the live dashboard, kept on this phone ----
+  // Frigate orders the phone's live grid by each camera's ui.order in the server config (same for
+  // everyone, admin only, restart needed). Here each phone keeps its own order: a list of camera
+  // names in localStorage, applied with CSS `order` on the grid's tiles, so Frigate's own layout
+  // and players are untouched. Cameras not in the list (new ones) go last; Birdseye stays first.
+  var ORDER_KEY = 'frigateShellCamOrder';
+  function camOrder() {
+    try { var v = JSON.parse(localStorage.getItem(ORDER_KEY) || '[]'); return Array.isArray(v) ? v : []; }
+    catch (e) { return []; }
+  }
+  function saveCamOrder(list) {
+    try {
+      if (list && list.length) localStorage.setItem(ORDER_KEY, JSON.stringify(list));
+      else localStorage.removeItem(ORDER_KEY);
+    } catch (e) {}
+    applyCamOrder();
+  }
+  function tileCamera(el) {
+    var key = Object.keys(el).find(function (k) { return k.indexOf('__reactFiber$') === 0; });
+    for (var f = key && el[key], n = 0; f && n < 4; f = f.return, n++) {
+      var p = f.memoizedProps;
+      if (p && typeof p.camera === 'string' && 'cameraGroup' in p) return p.camera;
+    }
+    return null;
+  }
+  function applyCamOrder() {
+    var order = camOrder();
+    Array.prototype.forEach.call(document.querySelectorAll('#pageRoot .grid > *'), function (tile) {
+      var cam = tile.getAttribute('data-fs-cam');
+      if (cam === null) {
+        cam = tileCamera(tile) || '';
+        tile.setAttribute('data-fs-cam', cam);
+      }
+      if (!cam) return;
+      var i = order.indexOf(cam);
+      var want = order.length ? String(i < 0 ? 1000 : i + 1) : '';
+      if (tile.style.order !== want) tile.style.order = want;
+    });
+  }
+  var orderQueued = false;
+  new MutationObserver(function () {
+    if (orderQueued) return;
+    orderQueued = true;
+    requestAnimationFrame(function () { orderQueued = false; applyCamOrder(); });
+  }).observe(document.documentElement, { childList: true, subtree: true });
+
+  function camTitle(name, conf) {
+    var f = conf && (conf.friendly_name || (conf.ui && conf.ui.friendly_name));
+    if (f) return f;
+    return name.replace(/_/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+  }
+  // The sheet: one row per camera with up/down buttons. Every move is saved and applied at once.
+  function openReorder() {
+    if (document.getElementById('fs-reorder')) return;
+    fetch('/api/config', { credentials: 'include' }).then(function (r) { return r.json(); }).then(function (cfg) {
+      var cams = cfg && cfg.cameras || {};
+      var names = Object.keys(cams).filter(function (n) {
+        var c = cams[n];
+        return c.enabled_in_config !== false && !(c.ui && c.ui.dashboard === false);
+      });
+      var byServer = names.slice().sort(function (a, b) {
+        return ((cams[a].ui && cams[a].ui.order) || 0) - ((cams[b].ui && cams[b].ui.order) || 0);
+      });
+      var saved = camOrder().filter(function (n) { return names.indexOf(n) >= 0; });
+      var list = saved.concat(byServer.filter(function (n) { return saved.indexOf(n) < 0; }));
+
+      var wrap = document.createElement('div');
+      wrap.id = 'fs-reorder';
+      wrap.innerHTML =
+        '<div class="fs-ro-back"></div>' +
+        '<div class="fs-ro-sheet" role="dialog" data-state="open" aria-label="Reorder cameras">' +
+          '<div class="fs-ro-title">Reorder cameras</div>' +
+          '<div class="fs-ro-hint">Order of the cameras on this phone\'s live screen.</div>' +
+          '<div class="fs-ro-list"></div>' +
+          '<div class="fs-ro-foot"><button class="fs-ro-reset">Reset</button><button class="fs-ro-done">Done</button></div>' +
+        '</div>';
+      var box = wrap.querySelector('.fs-ro-list');
+      function render() {
+        box.innerHTML = '';
+        list.forEach(function (n, i) {
+          var row = document.createElement('div');
+          row.className = 'fs-ro-row';
+          var label = document.createElement('span');
+          label.textContent = camTitle(n, cams[n]);
+          var up = document.createElement('button');
+          up.textContent = '\u25B2';
+          up.setAttribute('aria-label', 'Move up');
+          up.disabled = i === 0;
+          var down = document.createElement('button');
+          down.textContent = '\u25BC';
+          down.setAttribute('aria-label', 'Move down');
+          down.disabled = i === list.length - 1;
+          up.onclick = function () { move(i, -1); };
+          down.onclick = function () { move(i, 1); };
+          row.appendChild(label); row.appendChild(up); row.appendChild(down);
+          box.appendChild(row);
+        });
+      }
+      function move(i, d) {
+        var j = i + d;
+        if (j < 0 || j >= list.length) return;
+        var t = list[i]; list[i] = list[j]; list[j] = t;
+        saveCamOrder(list.slice());
+        render();
+      }
+      function close() {
+        document.removeEventListener('keydown', onKey, true);
+        wrap.remove();
+      }
+      function onKey(ev) { if (ev.key === 'Escape') close(); }   // Android Back sends Escape
+      wrap.querySelector('.fs-ro-back').onclick = close;
+      wrap.querySelector('.fs-ro-done').onclick = close;
+      wrap.querySelector('.fs-ro-reset').onclick = function () {
+        list = byServer.slice();
+        saveCamOrder([]);
+        render();
+      };
+      document.addEventListener('keydown', onKey, true);
+      render();
+      document.body.appendChild(wrap);
+    }).catch(function () {});
+  }
 
   // Floodlight button on a single camera's live view (Frigate's URL is /#<camera>). Shows only
   // the action that makes sense: "Turn light on" while the lamp is off, "Turn light off" while it is on
@@ -369,7 +498,25 @@ object Bridge {
       '.fs-midnight{position:absolute;left:0;right:0;height:0;' +
         'border-top:1px dashed hsl(var(--muted-foreground)/.6)}' +
       // old day sits below Frigate's own "12:00 AM" label, which is drawn just under the line
-      '.fs-midnight .fs-day-new{bottom:3px}.fs-midnight .fs-day-old{top:13px}';
+      '.fs-midnight .fs-day-new{bottom:3px}.fs-midnight .fs-day-old{top:13px}' +
+      // Reorder cameras sheet, in Frigate's theme colours
+      '#fs-reorder{position:fixed;inset:0;z-index:2147483000}' +
+      '.fs-ro-back{position:absolute;inset:0;background:rgba(0,0,0,.5)}' +
+      '.fs-ro-sheet{position:absolute;left:0;right:0;bottom:0;max-height:80vh;display:flex;flex-direction:column;' +
+        'background:hsl(var(--background));color:hsl(var(--primary));border-radius:16px 16px 0 0;' +
+        'padding:16px 16px calc(12px + env(safe-area-inset-bottom));font-size:15px}' +
+      '.fs-ro-title{font-weight:600;font-size:17px}' +
+      '.fs-ro-hint{color:hsl(var(--muted-foreground));font-size:12px;margin:2px 0 10px}' +
+      '.fs-ro-list{overflow-y:auto}' +
+      '.fs-ro-row{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid hsl(var(--border))}' +
+      '.fs-ro-row span{flex:1}' +
+      '.fs-ro-row button{width:48px;height:44px;border-radius:8px;border:0;font-size:16px;' +
+        'background:hsl(var(--secondary));color:hsl(var(--primary))}' +
+      '.fs-ro-row button:disabled{opacity:.3}' +
+      '.fs-ro-foot{display:flex;gap:10px;margin-top:12px}' +
+      '.fs-ro-foot button{flex:1;height:46px;border-radius:10px;border:0;font-size:15px;font-weight:500}' +
+      '.fs-ro-reset{background:hsl(var(--secondary));color:hsl(var(--primary))}' +
+      '.fs-ro-done{background:hsl(var(--selected));color:#fff}';
     (document.head || document.documentElement).appendChild(st);
   }
   addStyles();
